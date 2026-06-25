@@ -1,10 +1,10 @@
-from typing import Union
+from pathlib import Path
 from .array import *
 from .raggedarray import *
 from .datadir import DataDir, create_datadir
 
 
-def open(path: str, accessmode: str = 'r') -> Union[Array, RaggedArray]:
+def open(path: str | Path, accessmode: str = 'r') -> Array | RaggedArray:
     """Open disk-based Darr array data for access.
 
     Instantiates the appropriate Darr object (Array or RaggedArray, detected
