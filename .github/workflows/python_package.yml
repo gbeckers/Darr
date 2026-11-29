@@ -17,6 +17,10 @@ jobs:
         python-version: ['3.12', '3.14']
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      # lets the Codecov upload authenticate with a short-lived OIDC token
+      id-token: write
     steps:
     - uses: actions/checkout@v7
     - name: Set up Python ${{ matrix.python-version }}
@@ -44,6 +48,12 @@ jobs:
         python -m unittest
     - uses: codecov/codecov-action@v5
       with:
+        # main is a protected branch, and Codecov refuses anonymous uploads
+        # to protected branches ("Token required because branch is
+        # protected"). OIDC authenticates without a stored secret. Pull
+        # requests from forks cannot get an OIDC token; for those the action
+        # falls back to an anonymous upload, which is allowed there.
+        use_oidc: true
         verbose: true # optional (default = false)
 
   typecheck:
