@@ -18,13 +18,15 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
 import darr
 from darr.array import Array, asarray, create_array
 from darr.raggedarray import RaggedArray, asraggedarray
-from darr.utils import waituntilfileisfree, write_jsonfile
+from darr import utils
+from darr.utils import read_textfile, waituntilfileisfree, write_jsonfile
 
 NWRITES = 150  # enough to hit the race windows reliably, still fast
 
@@ -222,6 +224,100 @@ class NoWaitOutsideWindows(unittest.TestCase):
             self.assertIn('Permission denied', str(cm.exception))
         finally:
             os.chmod(a._datapath, 0o644)
+            shutil.rmtree(d)
+
+
+class FailOnce:
+    """Callable that raises PermissionError on the first `n` calls, then
+    calls `f`: simulates a file briefly held by another process."""
+
+    def __init__(self, f, n=1):
+        self.f, self.n, self.calls = f, n, 0
+
+    def __call__(self, *args, **kwargs):
+        self.calls += 1
+        if self.calls <= self.n:
+            raise PermissionError("held by another process")
+        return self.f(*args, **kwargs)
+
+
+class WindowsRetries(unittest.TestCase):
+    """The retry paths for files held by another process, which only occur
+    on Windows. Exercised on every system by simulating the failures."""
+
+    def setUp(self):
+        self.tempdir = Path(tempfile.mkdtemp())
+        self.path = self.tempdir / 'x.json'
+        self.path.write_text('{"a": 1}', encoding='utf-8')
+
+    def tearDown(self):
+        shutil.rmtree(self.tempdir)
+
+    def test_read_retries_on_windows(self):
+        failing = FailOnce(open, n=2)
+        with mock.patch.object(utils, '_WINDOWS', True), \
+                mock.patch('builtins.open', failing):
+            self.assertEqual(read_textfile(self.path, interval=0),
+                             '{"a": 1}')
+        self.assertEqual(failing.calls, 3)
+
+    def test_read_gives_up_after_timeout(self):
+        with mock.patch.object(utils, '_WINDOWS', True), \
+                mock.patch('builtins.open', FailOnce(open, n=10**6)):
+            with self.assertRaises(PermissionError):
+                read_textfile(self.path, timeout=0.05, interval=0.01)
+
+    def test_read_does_not_retry_elsewhere(self):
+        failing = FailOnce(open)
+        with mock.patch.object(utils, '_WINDOWS', False), \
+                mock.patch('builtins.open', failing):
+            with self.assertRaises(PermissionError):
+                read_textfile(self.path)
+        self.assertEqual(failing.calls, 1)
+
+    def test_replace_retries_on_windows(self):
+        failing = FailOnce(os.replace, n=2)
+        with mock.patch.object(utils, '_WINDOWS', True), \
+                mock.patch.object(utils.os, 'replace', failing):
+            write_jsonfile(self.path, {'a': 2}, overwrite=True)
+        self.assertEqual(failing.calls, 3)
+        self.assertEqual(json.loads(self.path.read_text()), {'a': 2})
+
+    def test_failed_replace_removes_temporary_file(self):
+        failing = FailOnce(os.replace, n=10**6)
+        with mock.patch.object(utils, '_WINDOWS', False), \
+                mock.patch.object(utils.os, 'replace', failing):
+            with self.assertRaises(PermissionError):
+                write_jsonfile(self.path, {'a': 2}, overwrite=True)
+        self.assertEqual(json.loads(self.path.read_text()), {'a': 1})
+        self.assertEqual([p.name for p in self.tempdir.iterdir()],
+                         ['x.json'])
+
+    def test_waituntilfileisfree_on_windows(self):
+        with mock.patch.object(utils, '_WINDOWS', True):
+            with mock.patch('builtins.open', FailOnce(open, n=2)):
+                self.assertTrue(waituntilfileisfree(self.path, interval=0))
+            with mock.patch('builtins.open', FailOnce(open, n=10**6)):
+                self.assertFalse(waituntilfileisfree(self.path, timeout=0.05,
+                                                     interval=0.01))
+            self.assertTrue(waituntilfileisfree(self.tempdir / 'missing'))
+
+
+@unittest.skipIf(os.name == 'nt', 'Windows cannot shorten a mapped file')
+class DiscardTrailingWhileOpen(unittest.TestCase):
+
+    def test_append_inside_open_array(self):
+        d = Path(tempfile.mkdtemp())
+        try:
+            a = asarray(d / 'a', np.arange(3, dtype='int32'),
+                        accessmode='r+')
+            with open(a._datapath, 'ab') as f:
+                f.write(b'\xff' * 8)
+            with a.open_array():
+                a.append([3])
+                np.testing.assert_array_equal(a[:], [0, 1, 2, 3])
+            self.assertEqual(a._datapath.stat().st_size, 4 * 4)
+        finally:
             shutil.rmtree(d)
 
 

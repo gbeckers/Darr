@@ -16,6 +16,11 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any, TypeAlias
 
+# Windows holds files that other processes have open, so file access is
+# retried briefly there (see read_textfile, _replace, waituntilfileisfree).
+# A module constant, so tests can exercise those paths on any system.
+_WINDOWS = os.name == 'nt'
+
 # What darr accepts wherever it takes a file system path.
 PathLike: TypeAlias = str | os.PathLike[str]
 
@@ -99,7 +104,7 @@ def read_textfile(path: PathLike, timeout: float = 2,
             with open(path, 'r', encoding='utf-8') as fp:
                 return fp.read()
         except PermissionError:
-            if os.name != 'nt' or time.monotonic() - start_time > timeout:
+            if not _WINDOWS or time.monotonic() - start_time > timeout:
                 raise
             time.sleep(interval)
 
@@ -148,7 +153,7 @@ def _replace(src: PathLike, dst: PathLike, timeout: float = 2,
             os.replace(src, dst)
             return
         except PermissionError:
-            if os.name != 'nt' or time.monotonic() - start_time > timeout:
+            if not _WINDOWS or time.monotonic() - start_time > timeout:
                 raise
             time.sleep(interval)
 
@@ -267,7 +272,7 @@ def waituntilfileisfree(path: PathLike, timeout: float = 2,
         `timeout` seconds.
 
     """
-    if os.name != 'nt':
+    if not _WINDOWS:
         return True
     start_time = time.monotonic()
     while True:
