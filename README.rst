@@ -20,7 +20,7 @@ and/or explaining how the receiver can read it. No idea how to read your
 your colleague wrote? No worries, a quick copy-paste of code from the array
 documentation is all that is needed to read your data in, e.g. R or Matlab
 (see `example
-<https://github.com/gbeckers/Darr/tree/master/examplearrays/arrays/array_int32_2D.darr>`__).
+<https://github.com/gbeckers/Darr/tree/main/examplearrays/arrays/array_int32_2D.darr>`__).
 As you work with your array, its documentation is automatically kept up to
 date. No need to export anything, make notes, or to provide elaborate
 explanation. No looking up things. No dependence on complicated formats or
@@ -42,7 +42,7 @@ the appending and truncating of data, support for ragged arrays, the ability
 to create arrays from iterators, and easy use of metadata. Flat binary files
 and (JSON) text files are accompanied by a README text file that explains how
 the array and metadata are stored (`see example arrays
-<https://github.com/gbeckers/Darr/tree/master/examplearrays/>`__).
+<https://github.com/gbeckers/Darr/tree/main/examplearrays/>`__).
 
 See this `tutorial <https://darr.readthedocs.io/en/latest/tutorialarray.html>`__
 for a brief introduction, or the
@@ -61,7 +61,7 @@ Features
    Python (without Darr), R, Julia, Scilab, Octave/Matlab, GDL/IDL, and
    Mathematica
    (see `example array
-   <https://github.com/gbeckers/Darr/tree/master/examplearrays/arrays/array_int32_2D.darr>`__).
+   <https://github.com/gbeckers/Darr/tree/main/examplearrays/arrays/array_int32_2D.darr>`__).
 -  Disk-persistent array data is directly accessible through `NumPy
    indexing <https://numpy.org/doc/stable/reference/arrays.indexing.html>`__
    and may be larger than RAM
@@ -102,9 +102,9 @@ Or, install Darr via conda::
     $ conda install -c conda-forge darr
 
 To install the latest development version, use pip with the latest GitHub
-master::
+main branch::
 
-    $ pip install git+https://github.com/gbeckers/darr@master
+    $ pip install git+https://github.com/gbeckers/darr@main
 
 
 Documentation
@@ -148,7 +148,7 @@ Beckers
 .. |Codacy Badge| image:: https://api.codacy.com/project/badge/Grade/c0157592ce7a4ecca5f7d8527874ce54
    :alt: Codacy Badge
    :target: https://app.codacy.com/app/gbeckers/Darr?utm_source=github.com&utm_medium=referral&utm_content=gbeckers/Darr&utm_campaign=Badge_Grade_Dashboard
-.. |Zenodo Badge| image:: https://zenodo.org/badge/151593293.svg
-   :target: https://zenodo.org/badge/latestdoi/151593293
-.. |Codecov Badge| image:: https://codecov.io/gh/gbeckers/Darr/branch/master/graph/badge.svg?token=BBV0WDIUSJ
+.. |Zenodo Badge| image:: https://zenodo.org/badge/DOI/10.5281/zenodo.6035217.svg
+   :target: https://doi.org/10.5281/zenodo.6035217
+.. |Codecov Badge| image:: https://codecov.io/gh/gbeckers/Darr/branch/main/graph/badge.svg?token=BBV0WDIUSJ
    :target: https://codecov.io/gh/gbeckers/Darr
