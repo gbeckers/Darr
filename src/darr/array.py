@@ -422,16 +422,26 @@ class Array:
                 f"file size expected from array info file "
                 f"({expectedfilesize})")
 
-    def _discard_trailing(self, fd: IO[bytes]) -> None:
+    def _discard_trailing(self) -> None:
         """Cut off data beyond the described array (see
         `_check_arrayinfoconsistency`), so that an append starts right after
-        the described data. Only truncates if there is something to cut:
-        on Windows, truncating a file that another process has mapped fails,
-        even to its current size."""
+        the described data.
+
+        Must be called before the file is memory-mapped: Windows refuses to
+        shorten a mapped file, also when this process holds the map. Only
+        truncates if there is something to cut, which is rare (an append
+        that was killed before it could clean up).
+
+        """
         nbytes = self._size * self._dtype.itemsize
-        fd.seek(0, 2)
-        if fd.tell() > nbytes:
-            fd.truncate(nbytes)
+        if self._datapath.stat().st_size <= nbytes:
+            return
+        if self._valuesfd is not None and not self._valuesfd.closed:
+            # open in an enclosing open_array context (works on POSIX only)
+            self._valuesfd.flush()
+            self._valuesfd.truncate(nbytes)
+        else:
+            os.truncate(self._datapath, nbytes)
 
     def check_arraywriteable(self) -> None:
         with self._open_array() as (ar, fd):
@@ -604,9 +614,9 @@ class Array:
             self._update_len(lenincrease=firstarray.shape[0])
         oldshape = self._shape
         lenincrease = 0
+        self._discard_trailing()
         try:
             with self._open_array() as (_, fd):
-                self._discard_trailing(fd)
                 for array in arrayiterable:
                     lenincrease += self._append(array=array, fd=fd)
         except BaseException as exception:

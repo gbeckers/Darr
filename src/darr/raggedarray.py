@@ -388,12 +388,13 @@ class RaggedArray:
                           f"(now is '{self._accessmode}')")
         vlenincr = 0
         ilenincr = 0
+        # drop leftovers of an append that was killed before it could clean
+        # up, so new data follows the described data (before mapping, see
+        # Array._discard_trailing)
+        self._values._discard_trailing()
+        self._indices._discard_trailing()
         try:
             with self._open_arrays() as (_, (fdv, fdi)):
-                # drop leftovers of an append that was killed before it
-                # could clean up, so new data follows the described data
-                self._values._discard_trailing(fdv)
-                self._indices._discard_trailing(fdi)
                 vlen = self._values.shape[0]
                 for a in arrayiterable:
                     vli, ili = self._append(a, fdv, fdi, vlen + vlenincr)

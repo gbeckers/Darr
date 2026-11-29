@@ -84,6 +84,26 @@ def write_jsonfile(path: PathLike, data: Any, sort_keys: bool = True,
         write_textfile_atomic(path, json_string)
 
 
+def read_textfile(path: PathLike, timeout: float = 2,
+                  interval: float = 0.05) -> str:
+    """Read a UTF-8 text file, retrying briefly on Windows.
+
+    On Windows, opening a file fails with PermissionError at the moment
+    another process replaces it (see `write_textfile_atomic`), so a reader
+    retries for up to `timeout` seconds. Elsewhere it reads at once.
+
+    """
+    start_time = time.monotonic()
+    while True:
+        try:
+            with open(path, 'r', encoding='utf-8') as fp:
+                return fp.read()
+        except PermissionError:
+            if os.name != 'nt' or time.monotonic() - start_time > timeout:
+                raise
+            time.sleep(interval)
+
+
 def write_textfile_atomic(path: PathLike, text: str) -> None:
     """Replace the contents of a text file (UTF-8) in one step.
 

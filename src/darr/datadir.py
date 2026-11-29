@@ -6,7 +6,8 @@ from pathlib import Path
 from contextlib import contextmanager
 from typing import IO, Any
 
-from .utils import filesha256, write_jsonfile, waituntilfileisfree, PathLike
+from .utils import filesha256, write_jsonfile, waituntilfileisfree, \
+    read_textfile, PathLike
 
 class DataDir(object):
     """A directory for managing data. Has methods for reading
@@ -53,8 +54,7 @@ class DataDir(object):
 
     def read_jsonfile(self, filename: PathLike) -> Any:
         path = self._path.joinpath(filename)
-        with open(path, 'r') as fp:
-            return json.load(fp)
+        return json.loads(read_textfile(path))
 
     def _write_jsonfile(self, filename: PathLike, data: Any,
                         sort_keys: bool = True, skipkeys: bool = False,
