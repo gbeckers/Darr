@@ -222,6 +222,29 @@ array so as to open and close the underlying files only once:
     darr array([[ 3.,  2.,  4., ...,  1.,  1.,  1.],
                 [ 5.,  2.,  5., ...,  1.,  1.,  5.]]) (r+)
 
+Writing requires the array itself to be read-write (``accessmode='r+'``).
+To change an array that was opened read-only, set its ``accessmode``
+attribute to ``'r+'``. Passing ``accessmode='r+'`` to ``open_array`` on a
+read-only array still works, but is deprecated and will raise an error in
+darr 0.7.
+
+.. _concurrentaccess:
+
+Using an array from several processes
+-------------------------------------
+
+Any number of processes can read an array at the same time, also while one
+other process appends to it or changes its metadata. Darr writes new data
+before it updates the array description, and replaces description and
+metadata files in one step, so a reader never sees a half-finished change.
+
+Darr does not lock files, however. So:
+
+- Let only one process at a time change an array. Two processes appending to
+  the same array, or changing its metadata, can corrupt it.
+- Truncate an array only when no other process is reading it. Readers access
+  the data through a memory map, which a truncation cuts short.
+
 .. _appending:
 
 Appending data

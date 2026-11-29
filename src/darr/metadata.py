@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 import json
 
-from .utils import write_jsonfile, check_accessmode, PathLike
+from .utils import write_jsonfile, check_accessmode, read_textfile, PathLike
 
 
 class MetaData:
@@ -70,8 +70,9 @@ class MetaData:
     def _read(self) -> dict[str, Any]:
         if not self._path.exists():
             return {}
-        with open(self._path, 'r') as fp:
-            metadata: dict[str, Any] = json.load(fp)
+        # may be replaced by another process at any moment, see
+        # utils.read_textfile
+        metadata: dict[str, Any] = json.loads(read_textfile(self._path))
         return metadata
 
     def get(self, *args: Any) -> Any:
