@@ -1,15 +1,19 @@
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from contextlib import contextmanager
+from types import TracebackType
+from typing import IO, Any, Self
 import warnings
 import numpy as np
+from numpy.typing import ArrayLike, DTypeLike
 
-from .array import Array, AppendDataError, asarray, check_accessmode, \
-    delete_array, create_array, truncate_array
+from .array import Array, AppendDataError, asarray, delete_array, \
+    create_array, truncate_array
 from .datadir import DataDir, create_datadir
 from .metadata import MetaData
 from .readcoderaggedarray import readcode, readcodefunc, \
     shapeindexexplanationtextraggedarray
-from .utils import wrap
+from .utils import check_accessmode, wrap, PathLike
 
 __all__ = ['RaggedArray', 'asraggedarray', 'create_raggedarray',
            'delete_raggedarray', 'truncate_raggedarray']
@@ -89,7 +93,7 @@ class RaggedArray:
                        _arraydescrfilename}
     _formatversion = _formatversion = '0.6.3'
 
-    def __init__(self, path, accessmode='r'):
+    def __init__(self, path: PathLike, accessmode: str = 'r') -> None:
 
         self._datadir = DataDir(path=path,
                                 protectedpaths=self._protectedfiles)
@@ -102,7 +106,7 @@ class RaggedArray:
         self._indices = Array(self._indicespath, accessmode=self._accessmode)
         self._metadata = MetaData(self._path / self._metadatafilename,
                                   accessmode=accessmode)
-        arrayinfo = {}
+        arrayinfo: dict[str, Any] = {}
         arrayinfo['len'] = len(self._indices)
         arrayinfo['size'] = self._values.size
         arrayinfo['atom'] = self._values.shape[1:]
@@ -112,47 +116,47 @@ class RaggedArray:
         self._arrayinfo = arrayinfo
 
     @property
-    def accessmode(self):
+    def accessmode(self) -> str:
         """Data access mode of metadata, {'r', 'r+'}."""
         return self._accessmode
 
     @accessmode.setter
-    def accessmode(self, value):
+    def accessmode(self, value: str) -> None:
         self._accessmode = check_accessmode(value)
         self._metadata.accessmode = value
         self._values.accessmode = value
         self._indices.accessmode = value
 
     @property
-    def dtype(self):
+    def dtype(self) -> np.dtype[Any]:
         """Numpy data type of the array values.
 
         """
         return self._values._dtype
 
     @property
-    def atom(self):
+    def atom(self) -> tuple[int, ...]:
         """Dimensions of the non-variable axes of the arrays.
 
         """
         return tuple(self._values._shape[1:])
 
     @property
-    def datadir(self):
+    def datadir(self) -> DataDir:
         """Data directory object with many useful methods, such as
         writing information to text or json files, archiving all data,
         calculating checksums etc."""
         return self._datadir
 
     @property
-    def narrays(self):
+    def narrays(self) -> int:
         """number of subarrays in the RaggedArray.
 
         """
         return self._indices.shape[0]
 
     @property
-    def metadata(self):
+    def metadata(self) -> MetaData:
         """
         Dictionary of meta data.
 
@@ -160,24 +164,24 @@ class RaggedArray:
         return self._metadata
 
     @property
-    def mb(self):
+    def mb(self) -> float:
         """Storage size in megabytes of the ragged array.
 
         """
         return self._values.mb + self._indices.mb
 
     @property
-    def path(self):
+    def path(self) -> Path:
         """File system path to array data"""
         return self._path
 
     @property
-    def size(self):
+    def size(self) -> int:
         """Total number of values in the ragged array."""
         return int(self._values._size)
 
     @property
-    def readcodelanguages(self):
+    def readcodelanguages(self) -> tuple[str, ...]:
         """Tuple of the languages that the `readcode` method can produce
         reading code for. Code in these languages is also included in the
         README.txt file that is stored as part of the array ."""
@@ -187,50 +191,52 @@ class RaggedArray:
                 languages.append(lang)
         return tuple(sorted(languages))
 
-    def __getitem__(self, item):
+    def __getitem__(self, item: int) -> np.ndarray:
         if not np.issubdtype(type(item), np.integer):
             raise TypeError("Only integers can be used for indexing " \
                             "RaggedArrays, which '{}' is not".format(item))
         index = slice(*self._indices[item])
         return self._values[index]
 
-    def __len__(self):
+    def __len__(self) -> int:
         return self._indices.shape[0]
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f'RaggedArray ({self.narrays} subarrays with atom shape '\
                f'{self.atom}, {self.accessmode})'
 
     __str__ = __repr__
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(self, exc_type: type[BaseException] | None,
+                 exc_val: BaseException | None,
+                 exc_tb: TracebackType | None) -> None:
         self.close()
 
-    def close(self):
+    def close(self) -> None:
         self._indices.close()
         self._values.close()
 
-    def _update_readmetxt(self):
+    def _update_readmetxt(self) -> None:
         txt = readcodetxt(self)
         self._datadir._write_txt(self._readmefilename, txt, overwrite=True)
 
-    def _update_arraydescr(self, **kwargs):
+    def _update_arraydescr(self, **kwargs: Any) -> None:
         self._arrayinfo.update(kwargs)
         self._datadir._write_jsondict(filename=self._arraydescrfilename,
                                       d=self._arrayinfo, overwrite=True)
 
-    def _append(self, array, fdv, fdi, vlen):
-        size = len(array)
-        #endindex = self._values._memmap.shape[0]
-        vlenincr = self._values._append(np.asarray(array, dtype=self.dtype),
-                                        fdv)
+    def _append(self, array: ArrayLike, fdv: IO[bytes], fdi: IO[bytes],
+                vlen: int) -> tuple[int, int]:
+        subarray = np.asarray(array, dtype=self.dtype)
+        size = len(subarray)
+        vlenincr = self._values._append(subarray, fdv)
         ilenincr = self._indices._append([[vlen, vlen + size]], fdi)
         return (vlenincr, ilenincr)
 
-    def append(self, array):
+    def append(self, array: ArrayLike) -> None:
         """Append array-like objects to the ragged array.
 
         The shape of the data and the darr must be compliant. The length of
@@ -253,7 +259,8 @@ class RaggedArray:
         """
         self.iterappend([array])
 
-    def copy(self, path, dtype=None, accessmode='r', overwrite=False):
+    def copy(self, path: PathLike, dtype: DTypeLike | None = None,
+             accessmode: str = 'r', overwrite: bool = False) -> 'RaggedArray':
         """Copy darr to a different path, potentially changing its dtype.
 
         The copying is performed in chunks to avoid RAM memory overflow for
@@ -289,7 +296,8 @@ class RaggedArray:
                              accessmode=accessmode, overwrite=overwrite)
 
     @contextmanager
-    def _view(self, accessmode=None):
+    def _view(self, accessmode: str | None = None
+              ) -> Iterator[tuple[np.ndarray, np.ndarray]]:
         warnings.warn("The use of the `_view` method is deprecated in "
                       "versions of Darr >= 0.6 Use `open_arrays` instead.",
                       FutureWarning)
@@ -298,13 +306,16 @@ class RaggedArray:
             yield iv, vv
 
     @contextmanager
-    def open_arrays(self, accessmode=None):
+    def open_arrays(self, accessmode: str | None = None
+                    ) -> Iterator[tuple[tuple[np.ndarray, np.ndarray],
+                                        tuple[IO[bytes], IO[bytes]]]]:
         with self._indices._open_array(accessmode=accessmode) as (iv, fdi), \
                 self._values._open_array(accessmode=accessmode) as (vv, fdv):
             yield (iv, vv), (fdv, fdi)
 
-    def iter_arrays(self, startindex=0, endindex=None, stepsize=1,
-                 accessmode=None):
+    def iter_arrays(self, startindex: int = 0, endindex: int | None = None,
+                    stepsize: int = 1,
+                    accessmode: str | None = None) -> Iterator[np.ndarray]:
         """Iterate over ragged array yielding subarrays.
 
         startindex: <int, None>
@@ -325,7 +336,7 @@ class RaggedArray:
             for i in range(startindex, endindex, stepsize):
                 yield np.array(self[i], copy=True)
 
-    def iterappend(self, arrayiterable):
+    def iterappend(self, arrayiterable: Iterable[ArrayLike]) -> None:
         """Iteratively append data from a data iterable.
 
         The iterable has to yield array-like objects compliant with darr.
@@ -376,7 +387,8 @@ class RaggedArray:
                                 size=self._values.size)
         self._update_readmetxt()
 
-    def readcode(self, language, abspath=False, basepath=None):
+    def readcode(self, language: str, abspath: bool = False,
+                 basepath: PathLike | None = None) -> str | None:
         """Generate code to read the array in a different language.
 
         Note that this does not include reading the metadata, which is just
@@ -416,7 +428,8 @@ class RaggedArray:
                              f'from {readcodefunc.keys()}')
         return readcode(self, language, basepath=basepath, abspath=abspath)
 
-    def archive(self, filepath=None, compressiontype='xz', overwrite=False):
+    def archive(self, filepath: PathLike | None = None,
+                compressiontype: str = 'xz', overwrite: bool = False) -> Path:
         """Archive ragged array data into a single compressed file.
 
         Parameters
@@ -449,8 +462,11 @@ class RaggedArray:
                                      overwrite=overwrite)
 
 
-def asraggedarray(path, arrayiterable, dtype=None, metadata=None,
-                  accessmode='r+', indextype='int64', overwrite=False):
+def asraggedarray(path: PathLike, arrayiterable: Iterable[ArrayLike],
+                  dtype: DTypeLike | None = None,
+                  metadata: dict[str, Any] | None = None,
+                  accessmode: str = 'r+', indextype: str = 'int64',
+                  overwrite: bool = False) -> RaggedArray:
     """Creates an empty RaggedArray.
 
         Parameters
@@ -495,10 +511,11 @@ def asraggedarray(path, arrayiterable, dtype=None, metadata=None,
     if not indextype in supportedindextypes:
         raise ValueError(f'`indextype` {indextype} not one of '
                          f'{supportedindextypes}')
-    if not hasattr(arrayiterable, 'next'):
-        arrayiterable = (a for a in arrayiterable)
+    # ('next' was the Python 2 iterator method, so the old hasattr check here
+    # always wrapped the iterable; iter() does the same, more directly)
+    arrays = iter(arrayiterable)
     try:
-        first = next(arrayiterable)
+        first = next(arrays)
     except StopIteration:
         raise ValueError(
             "'arrayiterable' is empty; the subarray shape and dtype cannot be "
@@ -515,7 +532,7 @@ def asraggedarray(path, arrayiterable, dtype=None, metadata=None,
     indicesda = asarray(path=indicespath, array=firstindices,
                         dtype=indextype, accessmode='r+',
                         overwrite=overwrite)
-    datainfo = {}
+    datainfo: dict[str, Any] = {}
     datainfo['len'] = len(indicesda)
     datainfo['size'] = valuesda.size
     datainfo['atom'] = valuesda.shape[1:]
@@ -534,12 +551,15 @@ def asraggedarray(path, arrayiterable, dtype=None, metadata=None,
     # a subarray fails (wrong shape, index overflow) the subarrays before it
     # are kept and the array on disk remains readable.
     ra = RaggedArray(path=path, accessmode='r+')
-    ra.iterappend(arrayiterable)  # also writes the README
+    ra.iterappend(arrays)  # also writes the README
     return RaggedArray(path=path, accessmode=accessmode)
 
 
-def create_raggedarray(path, atom=(), dtype='float64', metadata=None,
-                       accessmode='r+', indextype='int64', overwrite=False):
+def create_raggedarray(path: PathLike, atom: Sequence[int] = (),
+                       dtype: DTypeLike = 'float64',
+                       metadata: dict[str, Any] | None = None,
+                       accessmode: str = 'r+', indextype: str = 'int64',
+                       overwrite: bool = False) -> RaggedArray:
     """Creates an empty RaggedArray.
 
     Parameters
@@ -596,7 +616,7 @@ def create_raggedarray(path, atom=(), dtype='float64', metadata=None,
     return RaggedArray(ra.path, accessmode=accessmode)
 
 # TODO, simplify explanation if subarrays are 1-dimensional
-def readmetxt(ra):
+def readmetxt(ra: RaggedArray) -> str:
     n = len(ra)
     ndsa  = len(ra.atom)
     txt = wrap('This directory stores a numeric ragged array (also '
@@ -654,7 +674,7 @@ def readmetxt(ra):
     return txt
 
 
-def dimensionstxt(ra, firstnmax=5):
+def dimensionstxt(ra: RaggedArray, firstnmax: int = 5) -> str:
     end = min(len(ra), firstnmax)
     lengths = np.diff(ra._indices[:end], axis=-1).flatten()
     if len(ra.atom) > 0:
@@ -672,7 +692,7 @@ def dimensionstxt(ra, firstnmax=5):
     return '\n'.join(lines)
 
 
-def readcodetxt(ra):
+def readcodetxt(ra: RaggedArray) -> str:
     """Returns text on how to read a Darr ragged array numeric binary data in
     various programming languages.
 
@@ -703,7 +723,7 @@ def readcodetxt(ra):
     return f'{s}\n{shapeindexexplanationtextraggedarray}'
 
 
-def delete_raggedarray(ra):
+def delete_raggedarray(ra: RaggedArray | PathLike) -> None:
     """
     Delete Darr ragged array data from disk.
 
@@ -738,7 +758,7 @@ def delete_raggedarray(ra):
         raise OSError(message) from error
 
 
-def truncate_raggedarray(ra, index):
+def truncate_raggedarray(ra: RaggedArray | PathLike, index: int) -> None:
     """Truncate darr ragged array.
 
     Parameters

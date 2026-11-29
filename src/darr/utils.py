@@ -10,16 +10,23 @@ from functools import reduce
 from operator import mul
 import shutil
 import tempfile as tf
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from typing import Any, TypeAlias
+
+# What darr accepts wherever it takes a file system path.
+PathLike: TypeAlias = str | os.PathLike[str]
 
 # believe it or not Python <3.8 does not have such a function
 # and numpy.product returns int32 by default (!) causing disaster
 # when calculating the size of large files
-def product(iterable):
+def product(iterable: Iterable[int]) -> int:
     return reduce(mul, iterable, 1)
 
 
-def check_accessmode(accessmode, validmodes=('r', 'r+'), makebinary=False):
+def check_accessmode(accessmode: str,
+                     validmodes: Iterable[str] = ('r', 'r+'),
+                     makebinary: bool = False) -> str:
     if accessmode not in validmodes:
         raise ValueError(f"Mode should be one of {validmodes}, not "
                          f"'{accessmode}'")
@@ -35,7 +42,7 @@ class DDJSONEncoder(json.JSONEncoder):
     we convert these silently to something that is a Python primitive type
 
     """
-    def default(self, obj):
+    def default(self, obj: Any) -> Any:
         if isinstance(obj, np.integer):
             return int(obj)
         elif isinstance(obj, np.floating):
@@ -50,8 +57,11 @@ class DDJSONEncoder(json.JSONEncoder):
             return super(DDJSONEncoder, self).default(obj)
 
 
-def write_jsonfile(path, data, sort_keys=True, indent=4, ensure_ascii=True,
-                   skipkeys=False, cls=None, overwrite=False):
+def write_jsonfile(path: PathLike, data: Any, sort_keys: bool = True,
+                   indent: int | None = 4, ensure_ascii: bool = True,
+                   skipkeys: bool = False,
+                   cls: type[json.JSONEncoder] | None = None,
+                   overwrite: bool = False) -> None:
     path = Path(path)
     if cls is None:
         cls = DDJSONEncoder
@@ -76,7 +86,8 @@ def write_jsonfile(path, data, sort_keys=True, indent=4, ensure_ascii=True,
             raise PermissionError(f"Unable to write to '{path}'")
 
 
-def fit_frames(totallen, chunklen, steplen=None):
+def fit_frames(totallen: float, chunklen: float,
+               steplen: float | None = None) -> tuple[int, int, int]:
     """
     Calculates how many frames of 'chunklen' fit in 'totallen',
     given a step size of 'steplen'. This is intended for discrete cases (
@@ -113,7 +124,7 @@ def fit_frames(totallen, chunklen, steplen=None):
     remainder = totallen - newsize
     return nchunks, newsize, remainder
 
-def filesha256(filepath, blocksize=2 ** 20):
+def filesha256(filepath: PathLike, blocksize: int = 2 ** 20) -> str:
     """Compute the checksum of a file."""
     m = hashlib.sha256()
     if waituntilfileisfree(filepath):
@@ -127,13 +138,14 @@ def filesha256(filepath, blocksize=2 ** 20):
         raise PermissionError(f"Unable to read from '{filepath}'")   
     return m.hexdigest()
 
-def wrap(s):
+def wrap(s: str) -> str:
     return textwrap.fill(s, width=78, replace_whitespace=False)
 
 
 
 @contextmanager
-def tempdir(dirname='.', keep=False, report=False):
+def tempdir(dirname: PathLike | None = '.', keep: bool = False,
+            report: bool = False) -> Iterator[Path]:
     """Yields a temporary directory which is removed when context is closed."""
     tempdirname = tf.mkdtemp(dir=dirname)
     if report:
@@ -149,7 +161,8 @@ def tempdir(dirname='.', keep=False, report=False):
 
 
 @contextmanager
-def tempdirfile(dirname=None, keep=False, report=False):
+def tempdirfile(dirname: PathLike | None = None, keep: bool = False,
+                report: bool = False) -> Iterator[Path]:
     """Yields a filename "tempfile" in a temporary directory which is
     removed when context is closed. Note that the directory is created,
     but the file "tempfile" not."""
@@ -157,7 +170,8 @@ def tempdirfile(dirname=None, keep=False, report=False):
         yield tempdirname / "tempfile"
 
 
-def waituntilfileisfree(path, timeout=10, interval=0.5):
+def waituntilfileisfree(path: PathLike, timeout: float = 10,
+                        interval: float = 0.5) -> bool:
     """
     Waits until a file is free for access or a specified timeout is reached.
 
@@ -198,7 +212,7 @@ def waituntilfileisfree(path, timeout=10, interval=0.5):
             time.sleep(interval)
 
 
-def _releasenumbers(v):
+def _releasenumbers(v: str) -> list[int]:
     """Leading numeric release components of a version string.
 
     '0.5.5+3.gabc1234.dirty' -> [0, 5, 5], '0.7.0.dev2' -> [0, 7, 0],
@@ -212,7 +226,7 @@ def _releasenumbers(v):
     return [int(p) for p in match.group(1).split('.')]
 
 
-def compare_versionstrings(v1, v2):
+def compare_versionstrings(v1: str, v2: str) -> int:
     """Compare the release numbers of two version strings.
 
     Returns -1 if v1 < v2, 0 if equal, 1 if v1 > v2. Anything after the
