@@ -3,8 +3,8 @@ from contextlib import contextmanager
 import warnings
 import numpy as np
 
-from .array import Array, asarray, check_accessmode, delete_array, \
-    create_array, truncate_array
+from .array import Array, AppendDataError, asarray, check_accessmode, \
+    delete_array, create_array, truncate_array
 from .datadir import DataDir, create_datadir
 from .metadata import MetaData
 from .readcoderaggedarray import readcode, readcodefunc, \
@@ -251,14 +251,7 @@ class RaggedArray:
             None
 
         """
-        with self.open_arrays() as ((iv, vv), (fdv, fdi)):
-            vlen = self._values.shape[0]
-            vlenincr, ilenincr = self._append(array, fdv, fdi, vlen)
-            self._values._update_len(lenincrease=vlenincr)
-            self._indices._update_len(lenincrease=ilenincr)
-            self._update_readmetxt()
-            self._update_arraydescr(len=len(self._indices),
-                                    size=self._values.size)
+        self.iterappend([array])
 
     def copy(self, path, dtype=None, accessmode='r', overwrite=False):
         """Copy darr to a different path, potentially changing its dtype.
@@ -349,14 +342,34 @@ class RaggedArray:
 
         """
 
-        with self.open_arrays() as ((iv, vv), (fdv, fdi)):
-            vlenincr = 0
-            ilenincr = 0
-            vlen = self._values.shape[0]
-            for a in arrayiterable:
-                vli, ili = self._append(a, fdv, fdi, vlen+vlenincr)
-                vlenincr += vli
-                ilenincr += ili
+        if self._accessmode != 'r+':
+            raise OSError(f"Accessmode should be 'r+' "
+                          f"(now is '{self._accessmode}')")
+        vlenincr = 0
+        ilenincr = 0
+        try:
+            with self.open_arrays() as (_, (fdv, fdi)):
+                vlen = self._values.shape[0]
+                for a in arrayiterable:
+                    vli, ili = self._append(a, fdv, fdi, vlen + vlenincr)
+                    # only count a subarray once both its values and its
+                    # index have been written
+                    vlenincr += vli
+                    ilenincr += ili
+        except BaseException as exception:
+            # Keep the subarrays that were written completely and cut off
+            # the rest, so that files and descriptions agree again.
+            self._values._rollback_len(vlenincr)
+            self._indices._rollback_len(ilenincr)
+            self._update_arraydescr(len=len(self._indices),
+                                    size=self._values.size)
+            self._update_readmetxt()
+            if not isinstance(exception, Exception):
+                raise
+            raise AppendDataError(
+                f"{exception}\nAppending of data did not (completely) "
+                f"succeed; {ilenincr} subarrays were appended.") \
+                from exception
         self._values._update_len(lenincrease=vlenincr)
         self._indices._update_len(lenincrease=ilenincr)
         self._update_arraydescr(len=len(self._indices),
@@ -502,20 +515,6 @@ def asraggedarray(path, arrayiterable, dtype=None, metadata=None,
     indicesda = asarray(path=indicespath, array=firstindices,
                         dtype=indextype, accessmode='r+',
                         overwrite=overwrite)
-    valueslen = firstindices[0][1]
-    indiceslen = 1
-    with valuesda._open_array(accessmode='r+') as (_, vfd), \
-         indicesda._open_array(accessmode='r+') as (_, ifd):
-        for array in arrayiterable:
-            lenincreasevalues = valuesda._append(array, fd=vfd)
-            starti, endi = valueslen, valueslen + lenincreasevalues
-            lenincreaseindices = indicesda._append([[starti, endi]], fd=ifd)
-            valueslen += lenincreasevalues
-            indiceslen += lenincreaseindices
-    valuesda._update_len(lenincrease=valueslen-firstindices[0][1])
-    valuesda._update_readmetxt()
-    indicesda._update_len(lenincrease=indiceslen-1)
-    indicesda._update_readmetxt()
     datainfo = {}
     datainfo['len'] = len(indicesda)
     datainfo['size'] = valuesda.size
@@ -531,8 +530,11 @@ def asraggedarray(path, arrayiterable, dtype=None, metadata=None,
                            d=metadata, overwrite=overwrite)
     elif metadatapath.exists():  # no metadata but file exists, remove it
         metadatapath.unlink()
-    ra = RaggedArray(path=path, accessmode=accessmode)
-    ra._update_readmetxt()
+    # The rest is appended to a complete, consistent ragged array, so that if
+    # a subarray fails (wrong shape, index overflow) the subarrays before it
+    # are kept and the array on disk remains readable.
+    ra = RaggedArray(path=path, accessmode='r+')
+    ra.iterappend(arrayiterable)  # also writes the README
     return RaggedArray(path=path, accessmode=accessmode)
 
 
@@ -588,7 +590,7 @@ def create_raggedarray(path, atom=(), dtype='float64', metadata=None,
                        overwrite=overwrite)
     # the current ragged array has one element, which is an empty array
     # but we want an empty ragged array => we should get rid of the indices
-    create_array(path=ra._indicespath, shape=(0,2), dtype=np.int64,
+    create_array(path=ra._indicespath, shape=(0,2), dtype=indextype,
                  overwrite=True)
     ra._update_arraydescr(len=0, size=0)
     return RaggedArray(ra.path, accessmode=accessmode)
@@ -763,12 +765,16 @@ def truncate_raggedarray(ra, index):
     ra._values.check_arraywriteable()
     ra._indices.check_arraywriteable()
     if 0 <= newlen < len(ra):
-        truncate_array(ra._indices, index=newlen)
+        # Work out the new values length before changing anything. It can
+        # equal the current one (when the subarrays cut off are all empty),
+        # in which case the values array is left as it is.
         if newlen == 0:
             vi = 0
         else:
-            vi = int(ra._indices[-1][-1])
-        truncate_array(ra._values, index=vi)
+            vi = int(ra._indices[newlen - 1][-1])
+        if vi < len(ra._values):
+            truncate_array(ra._values, index=vi)
+        truncate_array(ra._indices, index=newlen)
         ra._update_readmetxt()
         ra._update_arraydescr(len=len(ra._indices), size=ra._values.size)
     else:

@@ -11,7 +11,6 @@ array from disk, use **delete_array**.
 """
 import json
 import os
-import sys
 import warnings
 import numpy as np
 
@@ -250,27 +249,41 @@ class Array:
                         f"that the file is not open in another process.")
                 with open(file=self._datapath, mode=filemode) as fd:
                     self._valuesfd = fd
-                    d = self._arrayinfo
-                    dtypedescr = arrayinfotodtype(d)
-                    if product(d['shape']) == 0:  # empty file/array
-                        self._memmap = np.zeros(d['shape'], dtype=dtypedescr,
-                                                order=d['arrayorder'])
-                    else:
-                        self._memmap = np.memmap(filename=fd,
-                                                 mode=memmapmode,
-                                                 shape=d['shape'],
-                                                 dtype=dtypedescr,
-                                                 order=d['arrayorder'])
+                    self._memmapmode = memmapmode
+                    self._memmap = self._map(fd, memmapmode)
                     yield self._memmap, self._valuesfd
             finally:
                 self.close()
+
+    def _map(self, fd: IO[bytes], memmapmode: str) -> np.ndarray:
+        """Map the open data file according to the array description."""
+        d = self._arrayinfo
+        dtypedescr = arrayinfotodtype(d)
+        if product(d['shape']) == 0:  # empty file/array, cannot be mapped
+            ar = np.zeros(d['shape'], dtype=dtypedescr,
+                          order=d['arrayorder'])
+            # so that check_arraywriteable gives the same answer as for a
+            # non-empty array opened in the same mode
+            ar.flags.writeable = (memmapmode == 'r+')
+            return ar
+        return np.memmap(filename=fd, mode=memmapmode, shape=d['shape'],
+                         dtype=dtypedescr, order=d['arrayorder'])
+
+    def _remap(self) -> None:
+        """Renew the memory map after the length of the array has changed
+        while it is open (e.g. appending inside `open_array`), so that
+        subsequent indexing sees the new data. Does nothing if not open."""
+        if self._memmap is not None and self._valuesfd is not None \
+                and not self._valuesfd.closed:
+            self._memmap = self._map(self._valuesfd, self._memmapmode)
 
     @contextmanager
     def open(self, accessmode: str | None = None) -> Generator[None, None, None]:
         warnings.warn("The use of the `open` method is deprecated in "
                       "versions of Darr >= 0.4 Use `open_array` instead.",
                       FutureWarning)
-        yield self.open_array(accessmode=accessmode)
+        with self.open_array(accessmode=accessmode):
+            yield None
 
 
     @contextmanager
@@ -328,9 +341,12 @@ class Array:
             d = self._datadir.read_jsondict(filename=self._arraydescrfilename,
                                             requiredkeys=requiredkeys)
         except Exception as e:
-            m = f". Could not read array description from "\
-                f"'{self._arraydescrpath}. '"
-            raise type(e)(str(e) + m).with_traceback(sys.exc_info()[2])
+            # A note instead of re-instantiating type(e), which fails for
+            # exception types with other constructor signatures (e.g.
+            # json.JSONDecodeError).
+            e.add_note(f"Could not read array description from "
+                       f"'{self._arraydescrpath}'")
+            raise
         vfile = d['darrversion']
         vlib = self._formatversion
         # for now, in beta stage, we do not recommend the use of newer files
@@ -377,6 +393,7 @@ class Array:
         self._shape = tuple(newshape)
         self._size = product(self._shape)
         self._update_arrayinfo(shape=self._shape)
+        self._remap()
         self._update_readmetxt()
 
     def _update_readmetxt(self) -> None:
@@ -509,28 +526,47 @@ class Array:
         if np.prod(self._shape) == 0:
             # numpy cannot write to a fd of an empty file.
             # Hence we overwrite the file. It is not beautiful but it works.
-            array = self._checkarrayforappend(next(arrayiterable))
+            first = next(arrayiterable, None)
+            if first is None:  # nothing to append
+                return
+            array = self._checkarrayforappend(first)
             array.tofile(str(self._datapath))
             self._update_len(lenincrease=array.shape[0])
-        with self._open_array() as (v, fd):
-            oldshape = v.shape
-            lenincrease = 0
-            try:
+        oldshape = self._shape
+        lenincrease = 0
+        try:
+            with self._open_array() as (_, fd):
                 for array in arrayiterable:
                     lenincrease += self._append(array=array, fd=fd)
-            except Exception as exception:
-                if fd.closed:
-                    fd = open(file=self._datapath, mode=self._accessmode)
-                fd.flush()
-                self._update_len(lenincrease=lenincrease)
-                fd.truncate(self._size * self._dtype.itemsize)
-                fd.close()
-                s = f"{exception}\nAppending of data did not (completely) " \
-                    f"succeed. Shape of array was {oldshape} and is now " \
-                    f"{self._shape} after an increase in length " \
-                    f"(along first dimension) of {lenincrease}."
-                raise AppendDataError(s)
+        except BaseException as exception:
+            # Keep the chunks that were written completely and cut off a
+            # partially written one, so that the data file and the array
+            # description agree again. This must also happen for
+            # KeyboardInterrupt and the like, or the array becomes
+            # unreadable.
+            self._rollback_len(lenincrease)
+            if not isinstance(exception, Exception):
+                raise
+            s = f"{exception}\nAppending of data did not (completely) " \
+                f"succeed. Shape of array was {oldshape} and is now " \
+                f"{self._shape} after an increase in length " \
+                f"(along first dimension) of {lenincrease}."
+            raise AppendDataError(s) from exception
         self._update_len(lenincrease=lenincrease)
+
+    def _rollback_len(self, lenincrease: int) -> None:
+        """Private method to make the data file and array description
+        consistent after an interrupted append: the description is set to the
+        current length plus `lenincrease` and the data file is truncated to
+        match, discarding anything written beyond that."""
+        self._update_len(lenincrease=lenincrease)
+        nbytes = self._size * self._dtype.itemsize
+        if self._valuesfd is not None and not self._valuesfd.closed:
+            # still open in an enclosing open_array context
+            self._valuesfd.flush()
+            self._valuesfd.truncate(nbytes)
+        else:
+            os.truncate(self._datapath, nbytes)
 
     def iterindices(self, chunklen: int, stepsize: int | None = None,
                     startindex: int | None = None, endindex: int | None = None,
@@ -852,7 +888,7 @@ def _archunkgenerator(array, dtype=None, chunklen=None):
             yield np.asarray(chunk, dtype=dtype)
     elif isinstance(array, Array):
         for chunk in array.iterchunks(chunklen=chunklen):
-            yield chunk
+            yield np.asarray(chunk, dtype=dtype)
     elif hasattr(array, '__len__') and not hasattr(array, 'keys'):
         # may be numpy array or sequence
         totallen = len(array)

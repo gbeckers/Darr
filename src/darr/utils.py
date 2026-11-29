@@ -4,6 +4,7 @@ import json
 import numpy as np
 import time
 import os
+import re
 from pathlib import Path
 from functools import reduce
 from operator import mul
@@ -197,10 +198,29 @@ def waituntilfileisfree(path, timeout=10, interval=0.5):
             time.sleep(interval)
 
 
+def _releasenumbers(v):
+    """Leading numeric release components of a version string.
+
+    '0.5.5+3.gabc1234.dirty' -> [0, 5, 5], '0.7.0.dev2' -> [0, 7, 0],
+    '0.6.3rc1' -> [0, 6, 3], '0+unknown' -> [0]. Older darr versions wrote
+    versioneer strings like these into array description files.
+
+    """
+    match = re.match(r'\s*v?(\d+(?:\.\d+)*)', str(v))
+    if match is None:
+        raise ValueError(f"'{v}' is not a valid version string")
+    return [int(p) for p in match.group(1).split('.')]
+
+
 def compare_versionstrings(v1, v2):
-    """Compare two version strings."""
-    parts1 = [int(p) for p in v1.split('.')]
-    parts2 = [int(p) for p in v2.split('.')]
+    """Compare the release numbers of two version strings.
+
+    Returns -1 if v1 < v2, 0 if equal, 1 if v1 > v2. Anything after the
+    numeric release part (pre-release, dev or local labels) is ignored.
+
+    """
+    parts1 = _releasenumbers(v1)
+    parts2 = _releasenumbers(v2)
 
     # Normalize length by padding with zeros
     max_len = max(len(parts1), len(parts2))

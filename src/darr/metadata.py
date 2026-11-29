@@ -94,7 +94,7 @@ class MetaData:
         if metadata:
             write_jsonfile(self.path, data=metadata, sort_keys=True,
                            ensure_ascii=True, overwrite=True)
-        else:
+        elif self._path.exists():  # e.g. not after pop(key, default) on {}
             self._path.unlink()
             self._callatfilecreationordeletion()
 

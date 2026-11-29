@@ -227,7 +227,7 @@ def readcodematlab_complex(numtype, shape, endianness,
         else:  # ndim > 2, we need reshape to get multidimensional array
             ct += f"{subvarname} = reshape(fread(fileid, {size}, " \
                   f"'*{typedescr}', " \
-                  f"'{skip}, {endianness}'), {shape});\n"
+                  f"{skip}, '{endianness}'), {shape});\n"
     ct += "fclose(fileid);\n"
     return ct + f"{varname} = complex(re, im);\n"
 
@@ -453,7 +453,7 @@ def readcodepython(numtype, shape, endianness, filepath='arrayvalues.bin',
         fptype = {'f': 'float', 'd': 'double' }[typeletter]
         ct += f"# file holds complex values but we need to read them as" \
               f" {fptype} type\n"
-    ct += f"with open('arrayvalues.bin', 'rb') as f:\n" \
+    ct += f"with open('{filepath}', 'rb') as f:\n" \
           f"    {varname} = array.array('{typeletter}', " \
           f"struct.unpack('{typedescr}', f.read()))\n"
     if numtype.startswith('complex'):
