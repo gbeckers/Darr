@@ -245,6 +245,11 @@ class RaggedArray:
         the raged array). When appending data repeatedly it is more efficient
         to use `iterappend`.
 
+        Data is converted to the numeric type of the ragged array, following
+        the same rules as assigning to a NumPy array (`x[:] = data`): floats
+        are truncated when appended to an integer array, integer values
+        outside the range of the type wrap around, and NumPy warns about
+        NaN or complex values that cannot be represented.
 
         Parameters
         ----------
@@ -309,6 +314,22 @@ class RaggedArray:
     def open_arrays(self, accessmode: str | None = None
                     ) -> Iterator[tuple[tuple[np.ndarray, np.ndarray],
                                         tuple[IO[bytes], IO[bytes]]]]:
+        """Open the indices and values arrays for efficient repeated access.
+
+        accessmode: {'r', 'r+', None}, default None
+            None means the access mode of the ragged array itself. On a
+            read-only ragged array, 'r+' is deprecated: it will raise an error
+            in darr 0.7. Set the `accessmode` attribute to 'r+' instead.
+
+        """
+        self._values._warn_accessmode_override(accessmode, stacklevel=4)
+        with self._open_arrays(accessmode=accessmode) as arrays:
+            yield arrays
+
+    @contextmanager
+    def _open_arrays(self, accessmode: str | None = None
+                     ) -> Iterator[tuple[tuple[np.ndarray, np.ndarray],
+                                         tuple[IO[bytes], IO[bytes]]]]:
         with self._indices._open_array(accessmode=accessmode) as (iv, fdi), \
                 self._values._open_array(accessmode=accessmode) as (vv, fdv):
             yield (iv, vv), (fdv, fdi)
@@ -327,12 +348,15 @@ class RaggedArray:
         stepsize: <int, None>
             Size of the shift per iteration across the first axis.
             Default is None, which means that `stepsize` equals `chunklen`.
+        accessmode: {'r', 'r+', None}, default None
+            None means the access mode of the ragged array itself. On a
+            read-only ragged array, 'r+' is deprecated (see `open_arrays`).
 
         """
-
+        self._values._warn_accessmode_override(accessmode, stacklevel=3)
         if endindex is None:
             endindex = self.narrays
-        with self.open_arrays(accessmode=accessmode):
+        with self._open_arrays(accessmode=accessmode):
             for i in range(startindex, endindex, stepsize):
                 yield np.array(self[i], copy=True)
 
@@ -342,6 +366,12 @@ class RaggedArray:
         The iterable has to yield array-like objects compliant with darr.
         The length of first dimension of these objects may be different,
         but the length of other dimensions, if any, has to be the same.
+
+        Data is converted to the numeric type of the ragged array, following
+        the same rules as assigning to a NumPy array (`x[:] = data`): floats
+        are truncated when appended to an integer array, integer values
+        outside the range of the type wrap around, and NumPy warns about
+        NaN or complex values that cannot be represented.
 
         Parameters
         ----------
@@ -359,7 +389,11 @@ class RaggedArray:
         vlenincr = 0
         ilenincr = 0
         try:
-            with self.open_arrays() as (_, (fdv, fdi)):
+            with self._open_arrays() as (_, (fdv, fdi)):
+                # drop leftovers of an append that was killed before it
+                # could clean up, so new data follows the described data
+                self._values._discard_trailing(fdv)
+                self._indices._discard_trailing(fdi)
                 vlen = self._values.shape[0]
                 for a in arrayiterable:
                     vli, ili = self._append(a, fdv, fdi, vlen + vlenincr)
@@ -478,7 +512,11 @@ def asraggedarray(path: PathLike, arrayiterable: Iterable[ArrayLike],
             numpy array, or an iterator that yields such objects. The latter
             will be concatenated along the first dimension.
         dtype : dtype, optional
-            The type of the `darr`. Default is 'float64'
+            The numeric type of the ragged array. Default is None, which
+            means the type of the first subarray. Later subarrays are
+            converted to it as in NumPy assignment, so floats are truncated
+            if the first subarray holds integers. Provide `dtype` if
+            subarrays may differ in type.
         metadata: {None, dict}
             Dictionary with metadata to be saved in a separate JSON file. Default
             None
@@ -792,9 +830,11 @@ def truncate_raggedarray(ra: RaggedArray | PathLike, index: int) -> None:
             vi = 0
         else:
             vi = int(ra._indices[newlen - 1][-1])
+        # Indices first, then values: a reader at any moment then only sees
+        # indices that point at values that are still there.
+        truncate_array(ra._indices, index=newlen)
         if vi < len(ra._values):
             truncate_array(ra._values, index=vi)
-        truncate_array(ra._indices, index=newlen)
         ra._update_readmetxt()
         ra._update_arraydescr(len=len(ra._indices), size=ra._values.size)
     else:

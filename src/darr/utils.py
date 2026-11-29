@@ -5,6 +5,8 @@ import numpy as np
 import time
 import os
 import re
+import secrets
+import stat
 from pathlib import Path
 from functools import reduce
 from operator import mul
@@ -79,11 +81,56 @@ def write_jsonfile(path: PathLike, data: Any, sort_keys: bool = True,
         raise TypeError(s)
     else:
         # utf-8 is ascii compatible
-        if waituntilfileisfree(path):
-            with open(path, 'w', encoding='utf-8') as fp:
-                fp.write(json_string)
-        else:
-            raise PermissionError(f"Unable to write to '{path}'")
+        write_textfile_atomic(path, json_string)
+
+
+def write_textfile_atomic(path: PathLike, text: str) -> None:
+    """Replace the contents of a text file (UTF-8) in one step.
+
+    The text is written to a temporary file in the same directory, which then
+    replaces `path`. Another process reading `path` at the same time
+    therefore sees either the complete old or the complete new contents,
+    never a partly written file.
+
+    """
+    path = Path(path)
+    exists = path.exists()
+    # Replacing a file only needs write permission on the directory, so
+    # check the file itself, as writing it in place would: a file made
+    # read-only (e.g. to protect raw data) must stay unchanged.
+    if exists and not os.access(path, os.W_OK):
+        raise PermissionError(f"'{path}' is not writeable")
+    # Not tempfile.mkstemp: that creates the file with mode 0600, which would
+    # make the result unreadable for other users. open(..., 'x') applies the
+    # normal umask, as writing the file in place did.
+    tmpname = path.parent / f'.{path.name}.{os.getpid()}.' \
+                            f'{secrets.token_hex(4)}.tmp'
+    try:
+        with open(tmpname, 'x', encoding='utf-8') as fp:
+            fp.write(text)
+        if exists:  # keep the permissions the file had
+            os.chmod(tmpname, stat.S_IMODE(os.stat(path).st_mode))
+        _replace(tmpname, path)
+    except BaseException:
+        if os.path.exists(tmpname):
+            os.unlink(tmpname)
+        raise
+
+
+def _replace(src: PathLike, dst: PathLike, timeout: float = 2,
+             interval: float = 0.05) -> None:
+    """os.replace, retried for a short while on Windows, where it fails
+    while another process has `dst` open (e.g. a reader, or a virus
+    scanner)."""
+    start_time = time.monotonic()
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if os.name != 'nt' or time.monotonic() - start_time > timeout:
+                raise
+            time.sleep(interval)
 
 
 def fit_frames(totallen: float, chunklen: float,
@@ -170,45 +217,51 @@ def tempdirfile(dirname: PathLike | None = None, keep: bool = False,
         yield tempdirname / "tempfile"
 
 
-def waituntilfileisfree(path: PathLike, timeout: float = 10,
-                        interval: float = 0.5) -> bool:
-    """
-    Waits until a file is free for access or a specified timeout is reached.
+def waituntilfileisfree(path: PathLike, timeout: float = 2,
+                        interval: float = 0.05) -> bool:
+    """Wait until a file can be opened, on Windows only.
 
-    This function repeatedly attempts to open a file in append mode, checking if it is
-    locked or in use by another process. If the file becomes available, the function
-    returns `True`. If the specified timeout duration is exceeded without the file
-    becoming available, the function returns `False`. The check intervals can be
-    configured using the `interval` parameter.
+    On Windows, a file cannot be opened while another process holds it in
+    a conflicting way, which can happen briefly (e.g. a virus scanner or
+    indexer reading a new file). There, this function retries opening the
+    file for reading until it succeeds or `timeout` seconds have passed.
+
+    On other systems files are never held like that, so it returns `True`
+    immediately and leaves any error (such as missing permissions) to the
+    actual open call, which reports it accurately.
 
     Parameters
     ----------
-    path : str
+    path : str or pathlib.Path
         The file path to check for availability.
-    timeout : float, optional, default=10
+    timeout : float, optional, default=2
         The maximum time (in seconds) to wait for the file to become available.
-    interval : float, optional, default=0.5
-        The time (in seconds) to wait between successive attempts to access the file.
+    interval : float, optional, default=0.05
+        The time (in seconds) to wait between attempts.
 
     Returns
     -------
     bool
-        Returns `True` if the file becomes available for access within the specified
-        timeout duration, otherwise `False`.
+        `True` if the file can be opened (or does not exist, or this is not
+        Windows), `False` if it was still held by another process after
+        `timeout` seconds.
+
     """
-    start_time = time.time()
+    if os.name != 'nt':
+        return True
+    start_time = time.monotonic()
     while True:
         try:
-            # open in read-binary so we do not create the file as a side
-            # effect when it does not exist; a missing file is considered
-            # 'free' (open/read elsewhere will raise the appropriate error)
+            # read-binary, so that a missing file is not created as a side
+            # effect; a missing file counts as free (the actual open call
+            # will report it)
             if not os.path.exists(path):
                 return True
             with open(path, 'rb'):
-                return True  # File is available
+                return True
         except PermissionError:
-            if time.time() - start_time > timeout:
-                return False  # Timeout exceeded
+            if time.monotonic() - start_time > timeout:
+                return False
             time.sleep(interval)
 
 

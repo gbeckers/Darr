@@ -472,7 +472,10 @@ class TestConsistency(DarrTestCase):
         with tempdirfile() as filename:
             dar = create_array(path=filename, shape=(2,), fill=0,
                                dtype='int64', overwrite=True)
-            dar._update_arrayinfo({'numtype': 'int32'})
+            # A larger described type needs more bytes than the file holds.
+            # (A smaller one is not detected: a data file longer than its
+            # description is valid, see test_regressions.LongerDataFile.)
+            dar._update_arrayinfo({'numtype': 'complex128'})
             self.assertRaises(ValueError, dar._check_arrayinfoconsistency)
 
     def test_consistencyincorrectinfofileshape(self):
@@ -488,7 +491,7 @@ class TestConsistency(DarrTestCase):
             dar = create_array(path=filename, shape=(2,), fill=0,
                                dtype='int64', overwrite=True)
             arrayinfo = dar._arrayinfo.copy()
-            arrayinfo['numtype'] = 'int32'
+            arrayinfo['numtype'] = 'complex128'  # larger, see above
             dar._datadir._write_jsondict(dar._arraydescrfilename, arrayinfo,
                                 overwrite=True)
             self.assertRaises(ValueError, dar._check_arrayinfoconsistency)

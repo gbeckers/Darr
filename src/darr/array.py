@@ -60,6 +60,15 @@ class Array:
        overwriting an other one, use the `asarray` or `create_array`
        functions.
 
+    Notes
+    -----
+    Any number of processes may read an array at the same time, also while
+    one other process appends to it or changes its metadata. Only one
+    process at a time may change an array: darr does not lock files, and two
+    processes changing the same array can corrupt it. Truncate an array only
+    when no other process is reading it, because readers access the data
+    through a memory map, which the truncation cuts short.
+
     """
     _datafilename = 'arrayvalues.bin'
     _arraydescrfilename = 'arraydescription.json'
@@ -257,8 +266,8 @@ class Array:
                 # windows will fail
                 if not waituntilfileisfree(self._datapath):
                     raise PermissionError(
-                        f"Cannot access '{self._datapath}'. Please make sure "
-                        f"that the file is not open in another process.")
+                        f"Cannot access '{self._datapath}': it is in use by "
+                        f"another process.")
                 with open(file=self._datapath, mode=filemode) as fd:
                     self._valuesfd = fd
                     self._memmapmode = memmapmode
@@ -312,9 +321,12 @@ class Array:
 
         Parameters
         ----------
-        accessmode: {'r', 'r+'}, default 'r'
+        accessmode: {'r', 'r+', None}, default None
             File access mode of the disk array data. `r` means read-only, `r+`
-            means read-write.
+            means read-write. None means the access mode of the array itself
+            (its `accessmode` attribute). On an array that is read-only, 'r+'
+            is deprecated: it will raise an error in darr 0.7. To change a
+            read-only array, set its `accessmode` attribute to 'r+' instead.
 
         Yields
         -------
@@ -324,15 +336,25 @@ class Array:
         --------
         >>> import darr as da
         >>> d = da.create_array('test.da', shape=(1000,3), overwrite=True)
-        >>> with d.open_array(accessmode='r+'):
+        >>> with d.open_array():
                 s1 = d[:10,1:].sum()
                 s2 = d[20:25,:2].sum()
                 d[500:] = 3.33
 
         """
-
+        self._warn_accessmode_override(accessmode, stacklevel=4)
         with self._open_array(accessmode=accessmode) as (memmap, _):
             yield None
+
+    def _warn_accessmode_override(self, accessmode: str | None,
+                                  stacklevel: int) -> None:
+        """Warn when 'r+' is requested on a read-only array (deprecated)."""
+        if accessmode == 'r+' and self._accessmode == 'r':
+            warnings.warn(
+                "Using accessmode='r+' to write to an array that was opened "
+                "read-only is deprecated and will raise an error in darr "
+                "0.7. Set the array's `accessmode` attribute to 'r+' "
+                "instead.", FutureWarning, stacklevel=stacklevel)
 
     def _read_arraydescr(self) -> dict[str,Any]:
         """
@@ -379,14 +401,37 @@ class Array:
         return d
 
     def _check_arrayinfoconsistency(self) -> None:
+        """Check that the data file holds at least the data described.
+
+        The description is authoritative. A data file that is longer than
+        described is accepted: that is the normal state while another
+        process appends (darr writes new data before updating the
+        description), or after an append was killed before it could clean
+        up. Only the described part is used, and the next append discards
+        the rest. A data file that is shorter than described cannot hold the
+        array, and raises a ValueError.
+
+        """
         ai = self._arrayinfo
         dtype = np.dtype(arrayinfotodtype(ai))
         expectedfilesize = product(ai['shape']) * dtype.itemsize
         actualfilesize = self._datapath.stat().st_size
-        if actualfilesize != expectedfilesize:
+        if actualfilesize < expectedfilesize:
             raise ValueError(
-                f"binary file size ({actualfilesize}) is different from file "
-                f"size as expected from array info file ({expectedfilesize})")
+                f"binary file size ({actualfilesize}) is smaller than the "
+                f"file size expected from array info file "
+                f"({expectedfilesize})")
+
+    def _discard_trailing(self, fd: IO[bytes]) -> None:
+        """Cut off data beyond the described array (see
+        `_check_arrayinfoconsistency`), so that an append starts right after
+        the described data. Only truncates if there is something to cut:
+        on Windows, truncating a file that another process has mapped fails,
+        even to its current size."""
+        nbytes = self._size * self._dtype.itemsize
+        fd.seek(0, 2)
+        if fd.tell() > nbytes:
+            fd.truncate(nbytes)
 
     def check_arraywriteable(self) -> None:
         with self._open_array() as (ar, fd):
@@ -419,6 +464,12 @@ class Array:
         Data will be appended along the first axis. The shape of the data and
         the darr must be compliant. When appending data repeatedly it is
         more efficient to use `iterappend`.
+
+        Data is converted to the numeric type of the array, following the
+        same rules as assigning to a NumPy array (`x[:] = data`): floats
+        are truncated when appended to an integer array, integer values
+        outside the range of the type wrap around, and NumPy warns about
+        NaN or complex values that cannot be represented.
 
 
         Parameters
@@ -502,6 +553,12 @@ class Array:
         The iterable has to yield chunks of data that are array-like objects
         compliant with Darr arrays.
 
+        Data is converted to the numeric type of the array, following the
+        same rules as assigning to a NumPy array (`x[:] = data`): floats
+        are truncated when appended to an integer array, integer values
+        outside the range of the type wrap around, and NumPy warns about
+        NaN or complex values that cannot be represented.
+
         Parameters
         ----------
         arrayiterable: an iterable that yields array-like objects
@@ -549,6 +606,7 @@ class Array:
         lenincrease = 0
         try:
             with self._open_array() as (_, fd):
+                self._discard_trailing(fd)
                 for array in arrayiterable:
                     lenincrease += self._append(array=array, fd=fd)
         except BaseException as exception:
@@ -685,9 +743,10 @@ class Array:
             Determines if the remainder at the end of the array, if it exist,
             should be yielded or not. The remainder is smaller than `chunklen`.
             Default is True.
-        accessmode:  {'r', 'r+'}, default 'r'
+        accessmode:  {'r', 'r+', None}, default None
             File access mode of the darr data. `r` means read-only, `r+`
-            means read-write.
+            means read-write. None means the access mode of the array itself.
+            On a read-only array, 'r+' is deprecated (see `open_array`).
 
         Returns
         -------
@@ -706,6 +765,7 @@ class Array:
         [  0.   1.   3.   4.   6.   7.   9.  10.]
 
         """
+        self._warn_accessmode_override(accessmode, stacklevel=3)
         with self._open_array(accessmode=accessmode) as (ar, _):
             for framestart, frameend in \
                     self.iterindices(chunklen, stepsize=stepsize,
@@ -950,7 +1010,11 @@ def asarray(path: PathLike, array: 'ArrayLike | Iterable[ArrayLike] | Array',
         be concatenated along the first dimension.
     dtype : `numpy dtype`, optional
         Is inferred from the data if `None`. If `dtype` is provided the data 
-        will be cast to `dtype`. Default is `None`.
+        will be cast to `dtype`. Default is `None`. When `array` is a
+        generator or iterator, a `None` dtype is taken from the first chunk,
+        and later chunks are converted to it as in NumPy assignment, so
+        floats in later chunks are truncated if the first chunk holds
+        integers. Provide `dtype` if chunks may differ in type.
     accessmode : {`r`, `r+`}, optional
         File access mode of the darr that is returned. `r` means
         read-only, `r+` means read-write. In the latter case, data can be 
@@ -1308,8 +1372,10 @@ def truncate_array(a: Array | PathLike, index: int) -> None:
     lenincrease = newlen - len(a)
     if 0 <= newlen < len(a):
         i = newlen * product(a.shape[1:]) * a.dtype.itemsize
-        os.truncate(a._datapath, i)
+        # Description first, then the data file: a reader at any moment
+        # then sees a data file at least as long as described.
         a._update_len(lenincrease)
+        os.truncate(a._datapath, i)
     else:
         raise IndexError(f"'index' {index} would yield an array of length "
                          f"{newlen}, which is invalid (current length is "
