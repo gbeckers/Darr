@@ -2,9 +2,6 @@
 Darr API Documentation
 ======================
 
-.. contents:: :local:
-   :depth: 2
-
 
 .. _toplevelfunctions:
 

@@ -67,7 +67,7 @@ To see which languages are supported, use the 'readcodelanguages' property:
      'scilab')
 
 Example arrays with code for all numeric types can be found `here
-<https://github.com/gbeckers/Darr/tree/master/examplearrays>`__.
+<https://github.com/gbeckers/Darr/tree/main/examplearrays>`__.
 
 If you want to maximize readability, see
 :doc:`Maximizing readability of your data <readability>`
