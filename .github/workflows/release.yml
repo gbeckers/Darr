@@ -1,0 +1,106 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  # Lets the whole thing be rehearsed on a branch without cutting a tag:
+  # everything is built and checked as usual, only the publish jobs are skipped.
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: build and check
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install build tooling
+        run: python -m pip install --upgrade pip build
+
+      - name: Build sdist and wheel
+        # darr is pure Python, so one py3-none-any wheel covers every platform.
+        run: python -m build
+
+      - name: Check the version matches the tag
+        # The version is static in pyproject.toml, so the usual mistake is
+        # tagging before bumping it. Cheaper to catch now than after publishing,
+        # because PyPI never accepts the same version twice.
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          built=$(ls dist/ | sed -n 's/^darr-\(.*\)\.tar\.gz$/\1/p')
+          echo "tag=$tag built=$built"
+          test "$tag" = "$built"
+
+      - name: Test the wheel in a clean environment
+        # Run outside the checkout so the tests import the installed package,
+        # not src/, which is what catches files missing from the wheel.
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl pytest
+          cp -r tests "$RUNNER_TEMP/tests"
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/venv/bin/python" -c "import darr; print('darr', darr.__version__)"
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/*
+
+  pypi:
+    name: publish to PyPI
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    # Trusted publishing: no API token is stored in the repository. This needs
+    # a one-time setup on PyPI (project darr > Publishing > add a GitHub
+    # publisher for gbeckers/Darr, workflow release.yml, environment pypi) and
+    # an environment named "pypi" in the repository settings.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/darr/
+    permissions:
+      id-token: write
+
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: upload to the GitHub release
+    # After PyPI, so a release only appears (and Zenodo only mints a DOI) for
+    # a version that is actually installable.
+    needs: pypi
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # No checkout in this job, so gh has no git remote to infer from.
+          GH_REPO: ${{ github.repository }}
+        # Zenodo archives on the "release published" event, so this is what
+        # gets each version its DOI once the Zenodo link is repaired.
+        run: |
+          tag="$GITHUB_REF_NAME"
+          gh release view "$tag" >/dev/null 2>&1 \
+            || gh release create "$tag" --title "version ${tag#v}" --generate-notes
+          gh release upload "$tag" dist/* --clobber
