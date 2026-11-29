@@ -5,14 +5,14 @@ import tempfile
 import darr
 from numpy.testing import assert_equal, assert_array_equal
 from pathlib import Path
-from src.darr.raggedarray import create_raggedarray, asraggedarray, \
+from darr.raggedarray import create_raggedarray, asraggedarray, \
     delete_raggedarray, truncate_raggedarray, RaggedArray, create_datadir
-from src.darr.readcoderaggedarray import readcode
+from darr.readcoderaggedarray import readcode
 
-from src.darr.utils import tempdirfile
+from darr.utils import tempdirfile
 from .test_array import DarrTestCase
 
-class RaggedArrayIndexing(DarrTestCase):
+class RaggedArrayOpening(DarrTestCase):
 
     def setUp(self):
         self.temparpath = Path(tempfile.mkdtemp()) / 'testra.darr'

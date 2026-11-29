@@ -5,12 +5,12 @@ import shutil
 
 import numpy as np
 
-from src.darr import open
-from src.darr.array import asarray, create_array, create_datadir, Array, \
+from darr import open
+from darr.array import asarray, create_array, create_datadir, Array, \
     truncate_array, delete_array, numtypedescriptiontxt, AppendDataError
-from src.darr.numtype import numtypesdescr
+from darr.numtype import numtypesdescr
 
-from src.darr.utils import tempdir, tempdirfile
+from darr.utils import tempdir, tempdirfile
 
 
 # TODO clean up overwrite parameters, not necessary anymore

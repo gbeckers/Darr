@@ -1,7 +1,6 @@
 import json
 import tarfile
 import shutil
-import numpy as np
 from pathlib import Path
 from contextlib import contextmanager
 
@@ -128,9 +127,12 @@ class DataDir(object):
             raise PermissionError(f'File "{path}" is locked')
 
     def sha256checksums(self):
+        """Checksums (sha256) of all files, including those in
+        subdirectories (e.g. the values and indices of a ragged array)."""
         checksums = {}
-        for filepath in self.path.iterdir():
-            checksums[str(filepath)] = filesha256(filepath)
+        for filepath in sorted(self.path.rglob('*')):
+            if filepath.is_file():
+                checksums[str(filepath)] = filesha256(filepath)
         return checksums
 
     def _delete_files(self, filenames):
@@ -144,8 +146,21 @@ class DataDir(object):
             self._check_writeprotected(filename=filename, accessmode='w')
         return self._delete_files(filenames=filenames)
 
+    def _isprotected(self, filename):
+        # Compare resolved paths, not strings, so that Path objects and
+        # spellings like './README.txt' or 'sub/../README.txt' are caught.
+        # A protected directory (e.g. 'values') also protects its contents.
+        target = (self._path / filename).resolve()
+        for name in self._protectedpaths:
+            protected = (self._path / name).resolve()
+            if target == protected or protected in target.parents:
+                return True
+        return False
+
     def _check_writeprotected(self, filename, accessmode):
-        if accessmode != 'r' and filename in self._protectedpaths:
+        # open() writes with any of these mode characters; 'r' and 'rb' read
+        writing = any(c in accessmode for c in 'wax+')
+        if writing and self._isprotected(filename):
             raise OSError(f'Cannot modify protected file "{filename}"')
 
     @contextmanager

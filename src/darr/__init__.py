@@ -1,10 +1,16 @@
-from typing import Union
+from importlib import metadata as _metadata
+from pathlib import Path
 from .array import *
 from .raggedarray import *
 from .datadir import DataDir, create_datadir
 
+try:
+    __version__ = _metadata.version('darr')
+except _metadata.PackageNotFoundError:  # source tree that is not installed
+    __version__ = 'unknown'
 
-def open(path: str, accessmode: str = 'r') -> Union[Array, RaggedArray]:
+
+def open(path: str | Path, accessmode: str = 'r') -> Array | RaggedArray:
     """Open disk-based Darr array data for access.
 
     Instantiates the appropriate Darr object (Array or RaggedArray, detected

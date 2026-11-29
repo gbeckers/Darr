@@ -23,7 +23,7 @@ def readcodedarr(dra, indicespath, valuespath):
          f"# path_to_data_dir is the directory that contains this README\n" \
          f"a = darr.RaggedArray(path='path_to_data_dir')\n" \
          f"# example to read {position} (k={k}) subarray:\n" \
-         f"sa = a[2]\n"
+         f"sa = a[{k}]\n"
 
     return ct
 
@@ -209,7 +209,7 @@ def readcodemathematica(dra, indicespath, valuespath):
     else:
         k, position = 1, 'first'
     rff = f'(* create a function that returns the k-th subarray\n' \
-          f'   from the values array *):\n' \
+          f'   from the values array *)\n' \
           f'getsubarray[k_?IntegerQ] := \n' \
           f'    Module[{{l}},\n' \
           f'        l = k;\n' \
@@ -245,7 +245,7 @@ def readcodemaple(dra, indicespath, valuespath):
           f'    v({dims} i(1,k) + 1 .. i(2,k));\n' \
           f'end proc;\n' \
           f'# example to read {position} (k={k}) subarray:\n'\
-          f'sa = getsubarray({k});\n'
+          f'sa := getsubarray({k});\n'
     return f'{rci}{rcv}{rff}'
 
 # empty subarrays don't work with this method

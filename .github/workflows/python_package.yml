@@ -1,26 +1,26 @@
-# This workflow will install Python dependencies, run tests and lint with a variety of Python versions
-# For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
-
 name: Python package
 
 on:
+  # The default branch is main; this used to list master and develop, which
+  # no longer exist, so pushes to main were never tested.
   push:
-    branches: [ master, develop ]
+    branches: [main]
   pull_request:
-    branches: [ master, develop ]
+  workflow_dispatch:
 
 jobs:
   ci:
     strategy:
       fail-fast: false
       matrix:
-        python-version: [ '3.10', '3.13' ]
-        os: [ ubuntu-latest, windows-latest, macos-latest ]
+        # Oldest and newest Python that pyproject.toml allows (>=3.12).
+        python-version: ['3.12', '3.14']
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7
       with:
         python-version: ${{ matrix.python-version }}
     - name: Install dependencies
@@ -37,6 +37,11 @@ jobs:
     - name: Test with pytest
       run: |
         pytest --cov=src --cov-report=xml --cov-config=.coveragerc
-    - uses: codecov/codecov-action@v2
+    - name: Test with unittest
+      # The suite is also meant to run without pytest. Run from the repository
+      # root so the tests package resolves its relative imports.
+      run: |
+        python -m unittest
+    - uses: codecov/codecov-action@v5
       with:
         verbose: true # optional (default = false)

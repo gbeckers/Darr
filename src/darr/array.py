@@ -11,12 +11,13 @@ array from disk, use **delete_array**.
 """
 import json
 import os
-import sys
 import warnings
 import numpy as np
 
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, Generator, IO, Iterable
+from numpy.typing import ArrayLike
 
 from .datadir import DataDir, create_datadir
 from .metadata import MetaData
@@ -67,14 +68,13 @@ class Array:
                        _metadatafilename}
     _formatversion = '0.6.3'
 
-    def __init__(self, path, accessmode='r'):
+    def __init__(self, path: str | Path, accessmode: str='r') -> None:
         self._datadir = DataDir(path=path,
                                 protectedpaths=self._protectedfiles)
         self._path = self._datadir._path
         self._datapath = self._path / self._datafilename
         self._accessmode = check_accessmode(accessmode)
         self._arraydescrpath = self._path / self._arraydescrfilename
-        #self._arrayinfo = self._read_arraydescr()
         self._memmap = None
         self._valuesfd = None
         self._check_arrayinfoconsistency()
@@ -87,75 +87,75 @@ class Array:
                                   callatfilecreationordeletion=self._update_readmetxt)
 
     @property
-    def _arrayinfo(self):
+    def _arrayinfo(self) -> dict[str,Any]:
         """dict with info on numeric data type and layout"""
         return self._read_arraydescr()
 
     @property
-    def accessmode(self):
+    def accessmode(self) -> str:
         """Data access mode of metadata, {'r', 'r+'}."""
         return self._accessmode
 
     @accessmode.setter
-    def accessmode(self, value):
+    def accessmode(self, value) -> None:
         self._accessmode = check_accessmode(value, validmodes=('r', 'r+'),
                                             makebinary=False)
         self._metadata.accessmode = value
 
     @property
-    def datadir(self):
+    def datadir(self) -> DataDir:
         """Data directory object with many useful methods, such as
         writing information to text or json files, archiving all data,
         calculating checksums etc."""
         return self._datadir
 
     @property
-    def dtype(self):
+    def dtype(self) -> np.dtype:
         """Numpy data type of the array values."""
         return self._dtype
 
     @property
-    def metadata(self):
+    def metadata(self) -> MetaData:
         """Dictionary-like interface to metadata."""
         return self._metadata
 
     @property
-    def itemsize(self):
+    def itemsize(self) -> int:
         """The size in bytes of each item in the array."""
         return self._dtype.itemsize
 
     @property
-    def nbytes(self):
+    def nbytes(self) -> int:
         """Array size in bytes, excluding metadata."""
         return self._size * self._dtype.itemsize
 
     @property
-    def mb(self):
+    def mb(self) -> float:
         """Array size in megabytes, excluding metadata."""
         return self.nbytes / 1e6
 
     @property
-    def ndim(self):
+    def ndim(self) -> int:
         """Number of dimensions """
         return len(self._shape)
 
     @property
-    def path(self):
+    def path(self) -> Path:
         """File system path to array data"""
         return self._path
 
     @property
-    def shape(self):
+    def shape(self) -> tuple[int, ...]:
         """Tuple with sizes of each axis of the data array."""
         return self._shape
 
     @property
-    def size(self):
+    def size(self) -> int:
         """Total number of values in the data array."""
         return int(self._size)
 
     @property
-    def readcodelanguages(self):
+    def readcodelanguages(self) -> tuple[str, ...]:
         """Tuple of the languages that the `readcode` method can produce
         reading code for. Code in these languages is also included in the
         README.txt file that is stored as part of the array ."""
@@ -171,7 +171,7 @@ class Array:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
 
-    def close(self):
+    def close(self) -> None:
         """Explicitly close file handles and memory maps"""
         if self._memmap is not None:
             if hasattr(self._memmap, '_mmap'):
@@ -182,20 +182,20 @@ class Array:
             self._valuesfd.close()
             self._valuesfd = None
 
-    def __getitem__(self, index):
+    def __getitem__(self, index) -> np.ndarray:
         with self._open_array() as (ar, _):
             values = np.array(ar[index], copy=True)
         return values
 
-    def __setitem__(self, index, value):
+    def __setitem__(self, index, value) -> None:
         with self._open_array() as (ar, _):
             self.check_arraywriteable()
             ar[index] = value
 
-    def __len__(self):
+    def __len__(self) -> int:
         return self._shape[0]
 
-    def __eq__(self, other):
+    def __eq__(self, other) -> bool:
         """Whole-array content equality.
 
         Returns ``True`` if `other` is array-like with the same shape as this
@@ -208,25 +208,25 @@ class Array:
         with self._open_array() as (ar, _):
             return bool(np.array_equal(ar, other))
 
-    def __ne__(self, other):
+    def __ne__(self, other) -> bool:
         return not self.__eq__(other)
 
     # content equality makes the array unhashable, like numpy arrays and lists
     __hash__ = None
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         with self._open_array() as (ar, fd):
             # next needed because class name may be longer than "memmap"
             s = '\n   '.join(repr(ar).lstrip('memmap').splitlines())
         return f"darr array {s} ({self.accessmode})"
 
-    def __str__(self):
+    def __str__(self) -> str:
         with self._open_array() as (ar, fd):
             s = str(ar)
         return s
 
     @contextmanager
-    def _open_array(self, accessmode=None):
+    def _open_array(self, accessmode=None) -> Generator[tuple[np.memmap, IO[bytes]], None, None]:
 
         if accessmode is None:
             accessmode = self._accessmode
@@ -249,31 +249,45 @@ class Array:
                         f"that the file is not open in another process.")
                 with open(file=self._datapath, mode=filemode) as fd:
                     self._valuesfd = fd
-                    d = self._arrayinfo
-                    dtypedescr = arrayinfotodtype(d)
-                    if product(d['shape']) == 0:  # empty file/array
-                        self._memmap = np.zeros(d['shape'], dtype=dtypedescr,
-                                                order=d['arrayorder'])
-                    else:
-                        self._memmap = np.memmap(filename=fd,
-                                                 mode=memmapmode,
-                                                 shape=d['shape'],
-                                                 dtype=dtypedescr,
-                                                 order=d['arrayorder'])
+                    self._memmapmode = memmapmode
+                    self._memmap = self._map(fd, memmapmode)
                     yield self._memmap, self._valuesfd
             finally:
                 self.close()
 
+    def _map(self, fd: IO[bytes], memmapmode: str) -> np.ndarray:
+        """Map the open data file according to the array description."""
+        d = self._arrayinfo
+        dtypedescr = arrayinfotodtype(d)
+        if product(d['shape']) == 0:  # empty file/array, cannot be mapped
+            ar = np.zeros(d['shape'], dtype=dtypedescr,
+                          order=d['arrayorder'])
+            # so that check_arraywriteable gives the same answer as for a
+            # non-empty array opened in the same mode
+            ar.flags.writeable = (memmapmode == 'r+')
+            return ar
+        return np.memmap(filename=fd, mode=memmapmode, shape=d['shape'],
+                         dtype=dtypedescr, order=d['arrayorder'])
+
+    def _remap(self) -> None:
+        """Renew the memory map after the length of the array has changed
+        while it is open (e.g. appending inside `open_array`), so that
+        subsequent indexing sees the new data. Does nothing if not open."""
+        if self._memmap is not None and self._valuesfd is not None \
+                and not self._valuesfd.closed:
+            self._memmap = self._map(self._valuesfd, self._memmapmode)
+
     @contextmanager
-    def open(self, accessmode=None):
+    def open(self, accessmode: str | None = None) -> Generator[None, None, None]:
         warnings.warn("The use of the `open` method is deprecated in "
                       "versions of Darr >= 0.4 Use `open_array` instead.",
                       FutureWarning)
-        yield self.open_array(accessmode=accessmode)
+        with self.open_array(accessmode=accessmode):
+            yield None
 
 
     @contextmanager
-    def open_array(self, accessmode=None):
+    def open_array(self, accessmode: str | None = None) -> Generator[None, None, None]:
         """Open the array for efficient multiple read or write operations.
 
         Although read and write operations can be performed conveniently using
@@ -307,7 +321,7 @@ class Array:
         with self._open_array(accessmode=accessmode) as (memmap, _):
             yield None
 
-    def _read_arraydescr(self):
+    def _read_arraydescr(self) -> dict[str,Any]:
         """
         Private method to read everything we need to know about the numeric
         data type and layout from the json file that holds this info
@@ -327,9 +341,12 @@ class Array:
             d = self._datadir.read_jsondict(filename=self._arraydescrfilename,
                                             requiredkeys=requiredkeys)
         except Exception as e:
-            m = f". Could not read array description from "\
-                f"'{self._arraydescrpath}. '"
-            raise type(e)(str(e) + m).with_traceback(sys.exc_info()[2])
+            # A note instead of re-instantiating type(e), which fails for
+            # exception types with other constructor signatures (e.g.
+            # json.JSONDecodeError).
+            e.add_note(f"Could not read array description from "
+                       f"'{self._arraydescrpath}'")
+            raise
         vfile = d['darrversion']
         vlib = self._formatversion
         # for now, in beta stage, we do not recommend the use of newer files
@@ -348,7 +365,7 @@ class Array:
                 f"'{d['arrayorder']}' is not a valid numpy arrayorder")
         return d
 
-    def _check_arrayinfoconsistency(self):
+    def _check_arrayinfoconsistency(self) -> None:
         ai = self._arrayinfo
         dtype = np.dtype(arrayinfotodtype(ai))
         expectedfilesize = product(ai['shape']) * dtype.itemsize
@@ -358,31 +375,32 @@ class Array:
                 f"binary file size ({actualfilesize}) is different from file "
                 f"size as expected from array info file ({expectedfilesize})")
 
-    def check_arraywriteable(self):
+    def check_arraywriteable(self) -> None:
         with self._open_array() as (ar, fd):
             if not ar.flags.writeable:
                 raise OSError("darr array not writeable; change 'accessmode' "
                               "attribute to 'r+'")
 
-    def _update_arrayinfo(self, *args, **kwargs):
+    def _update_arrayinfo(self, *args, **kwargs) -> None:
         arrayinfo = self._arrayinfo
         arrayinfo.update( *args, **kwargs)
         self._datadir._write_jsondict(filename=self._arraydescrfilename,
                                       d=arrayinfo, overwrite=True)
 
-    def _update_len(self, lenincrease):
+    def _update_len(self, lenincrease: int) -> None:
         newshape = list(self.shape)
         newshape[0] += lenincrease
         self._shape = tuple(newshape)
         self._size = product(self._shape)
         self._update_arrayinfo(shape=self._shape)
+        self._remap()
         self._update_readmetxt()
 
-    def _update_readmetxt(self):
+    def _update_readmetxt(self) -> None:
         txt = readcodetxt(self)
         self._datadir._write_txt(self._readmefilename, txt, overwrite=True)
 
-    def append(self, array):
+    def append(self, array: ArrayLike) -> None:
         """ Add array-like objects to darr to the end of the dataset.
 
         Data will be appended along the first axis. The shape of the data and
@@ -417,8 +435,14 @@ class Array:
         """
         self.iterappend([array])
 
-    def _checkarrayforappend(self, array):
+    def _checkarrayforappend(self, array: ArrayLike) -> np.ndarray:
         """Private function to format input arrays correctly for append.
+
+        Parameters
+        ----------
+        array: array-like object
+            Input data, in any form that can be converted to an array, including
+            lists, lists of tuples, tuples, tuples of tuples, tuples of lists, ndarrays.
 
         """
         if hasattr(array, '__len__'):
@@ -429,13 +453,29 @@ class Array:
             raise TypeError(
                 f"array shape {array.shape} not compatible with darr "
                 f"shape {self.shape}")
+        if isinstance(array, np.ma.MaskedArray):
+            raise TypeError("Masked arrays are not supported")
         return array
 
-    def _append(self, array, fd):
+    def _append(self, array: ArrayLike, fd) -> int:
         """
-        Private method to append data. Does *not* update attributes, json
+        Private method to append array data to file descriptor, ensuring the array
+        is properly prepared before appending, and moves the file descriptor pointer
+        to the appropriate position. Does *not* update attributes, json
         array info file, or readme file.
 
+        Parameters
+        ----------
+        array : ArrayLike
+            The array to be appended to the file. Must be formatted properly before
+            appending.
+        fd
+            The file descriptor to which the array data will be written.
+
+        Returns
+        -------
+        int
+            The number of elements in the appended array.
         """
         array = self._checkarrayforappend(array)
         fd.seek(0, 2)  # move to end
@@ -443,7 +483,7 @@ class Array:
         fd.flush()
         return array.shape[0]
 
-    def iterappend(self, arrayiterable):
+    def iterappend(self, arrayiterable: Iterable[ArrayLike]) -> None:
         """Iteratively append data from a data iterable.
 
         The iterable has to yield chunks of data that are array-like objects
@@ -451,7 +491,7 @@ class Array:
 
         Parameters
         ----------
-        arrayiterable: an iterable that yield array-like objects
+        arrayiterable: an iterable that yields array-like objects
 
         Returns
         -------
@@ -486,31 +526,51 @@ class Array:
         if np.prod(self._shape) == 0:
             # numpy cannot write to a fd of an empty file.
             # Hence we overwrite the file. It is not beautiful but it works.
-            array = self._checkarrayforappend(next(arrayiterable))
+            first = next(arrayiterable, None)
+            if first is None:  # nothing to append
+                return
+            array = self._checkarrayforappend(first)
             array.tofile(str(self._datapath))
             self._update_len(lenincrease=array.shape[0])
-        with self._open_array() as (v, fd):
-            oldshape = v.shape
-            lenincrease = 0
-            try:
+        oldshape = self._shape
+        lenincrease = 0
+        try:
+            with self._open_array() as (_, fd):
                 for array in arrayiterable:
                     lenincrease += self._append(array=array, fd=fd)
-            except Exception as exception:
-                if fd.closed:
-                    fd = open(file=self._datapath, mode=self._accessmode)
-                fd.flush()
-                self._update_len(lenincrease=lenincrease)
-                fd.truncate(self._size * self._dtype.itemsize)
-                fd.close()
-                s = f"{exception}\nAppending of data did not (completely) " \
-                    f"succeed. Shape of array was {oldshape} and is now " \
-                    f"{self._shape} after an increase in length " \
-                    f"(along first dimension) of {lenincrease}."
-                raise AppendDataError(s)
+        except BaseException as exception:
+            # Keep the chunks that were written completely and cut off a
+            # partially written one, so that the data file and the array
+            # description agree again. This must also happen for
+            # KeyboardInterrupt and the like, or the array becomes
+            # unreadable.
+            self._rollback_len(lenincrease)
+            if not isinstance(exception, Exception):
+                raise
+            s = f"{exception}\nAppending of data did not (completely) " \
+                f"succeed. Shape of array was {oldshape} and is now " \
+                f"{self._shape} after an increase in length " \
+                f"(along first dimension) of {lenincrease}."
+            raise AppendDataError(s) from exception
         self._update_len(lenincrease=lenincrease)
 
-    def iterindices(self, chunklen, stepsize=None, startindex=None,
-                     endindex=None, include_remainder=True):
+    def _rollback_len(self, lenincrease: int) -> None:
+        """Private method to make the data file and array description
+        consistent after an interrupted append: the description is set to the
+        current length plus `lenincrease` and the data file is truncated to
+        match, discarding anything written beyond that."""
+        self._update_len(lenincrease=lenincrease)
+        nbytes = self._size * self._dtype.itemsize
+        if self._valuesfd is not None and not self._valuesfd.closed:
+            # still open in an enclosing open_array context
+            self._valuesfd.flush()
+            self._valuesfd.truncate(nbytes)
+        else:
+            os.truncate(self._datapath, nbytes)
+
+    def iterindices(self, chunklen: int, stepsize: int | None = None,
+                    startindex: int | None = None, endindex: int | None = None,
+                    include_remainder: bool = True) -> Iterable[tuple[int, int]]:
         """Generate indices of chunks of a given length and with a given
         stepsize.
 
@@ -582,8 +642,9 @@ class Array:
                 framestart < endindex):
             yield (framestart, endindex)
 
-    def iterchunks(self, chunklen, stepsize=None, startindex=None,
-                   endindex=None, include_remainder=True, accessmode=None):
+    def iterchunks(self, chunklen: int, stepsize: int | None = None, startindex: int | None = None,
+                   endindex: int | None = None, include_remainder: bool = True,
+                   accessmode: str | None = None) -> Iterable[np.ndarray]:
         """Iterate over array array yielding chunks of a given length and with
         a given stepsize.
 
@@ -827,7 +888,7 @@ def _archunkgenerator(array, dtype=None, chunklen=None):
             yield np.asarray(chunk, dtype=dtype)
     elif isinstance(array, Array):
         for chunk in array.iterchunks(chunklen=chunklen):
-            yield chunk
+            yield np.asarray(chunk, dtype=dtype)
     elif hasattr(array, '__len__') and not hasattr(array, 'keys'):
         # may be numpy array or sequence
         totallen = len(array)
