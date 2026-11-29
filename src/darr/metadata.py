@@ -1,7 +1,9 @@
+from collections.abc import Callable, ItemsView, KeysView, ValuesView
 from pathlib import Path
+from typing import Any
 import json
 
-from .utils import write_jsonfile, check_accessmode
+from .utils import write_jsonfile, check_accessmode, PathLike
 
 
 class MetaData:
@@ -12,7 +14,9 @@ class MetaData:
 
     """
 
-    def __init__(self, path, accessmode='r', callatfilecreationordeletion=None):
+    def __init__(self, path: PathLike, accessmode: str = 'r',
+                 callatfilecreationordeletion: Callable[[], Any] | None = None
+                 ) -> None:
 
         path = Path(path)
         if callatfilecreationordeletion is None:
@@ -22,11 +26,11 @@ class MetaData:
         self._callatfilecreationordeletion = callatfilecreationordeletion
 
     @property
-    def path(self):
+    def path(self) -> Path:
         return self._path
 
     @property
-    def accessmode(self):
+    def accessmode(self) -> str:
         """
         Set data access mode of metadata.
 
@@ -40,55 +44,56 @@ class MetaData:
         return self._accessmode
 
     @accessmode.setter
-    def accessmode(self, value):
+    def accessmode(self, value: str) -> None:
         self._accessmode = check_accessmode(value)
 
-    def __getitem__(self, item):
+    def __getitem__(self, item: str) -> Any:
         return self._read()[item]
 
-    def __setitem__(self, key, value):
+    def __setitem__(self, key: str, value: Any) -> None:
         self.update({key: value})
 
-    def __delitem__(self, key):
+    def __delitem__(self, key: str) -> None:
         self.pop(key)
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.keys())
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return str(self._read())
 
-    def __contains__(self, item):
+    def __contains__(self, item: object) -> bool:
         return item in self.keys()
 
     __str__ = __repr__
 
-    def _read(self):
+    def _read(self) -> dict[str, Any]:
         if not self._path.exists():
             return {}
         with open(self._path, 'r') as fp:
-            return json.load(fp)
+            metadata: dict[str, Any] = json.load(fp)
+        return metadata
 
-    def get(self, *args):
+    def get(self, *args: Any) -> Any:
         """metadata.get(k[,d]) -> D[k] if k in D, else d.  d defaults to None.
 
         """
         return self._read().get(*args)
 
-    def items(self):
+    def items(self) -> ItemsView[str, Any]:
         """a set-like object providing a view on D's items"""
         return self._read().items()
 
-    def keys(self):
+    def keys(self) -> KeysView[str]:
         """D.keys() -> a set-like object providing a view on D's keys"""
         return self._read().keys()
 
-    def _check_writeable(self):
+    def _check_writeable(self) -> None:
         if self._accessmode == 'r':
             raise OSError("metadata not writeable; change 'accessmode' to "
                           "'r+'")
 
-    def _save(self, metadata):
+    def _save(self, metadata: dict[str, Any]) -> None:
         """Write `metadata` to disk, or delete the file (and run the
         creation/deletion callback) if `metadata` is empty."""
         if metadata:
@@ -98,7 +103,7 @@ class MetaData:
             self._path.unlink()
             self._callatfilecreationordeletion()
 
-    def pop(self, *args):
+    def pop(self, *args: Any) -> Any:
         """D.pop(k[,d]) -> v, remove specified key and return the corresponding
         value. If key is not found, d is returned if given, otherwise KeyError
         is raised
@@ -109,7 +114,7 @@ class MetaData:
         self._save(metadata)
         return val
 
-    def popitem(self):
+    def popitem(self) -> tuple[str, Any]:
         """D.pop() -> k, v, returns and removes an arbitrary element (key,
         value) pair from the dictionary.
         """
@@ -119,10 +124,10 @@ class MetaData:
         self._save(metadata)
         return key, val
 
-    def values(self):
+    def values(self) -> ValuesView[Any]:
         return self._read().values()
 
-    def update(self, *arg, **kwargs):
+    def update(self, *arg: Any, **kwargs: Any) -> None:
         """Updates metadata.
 
         Metadata are written to disk.

@@ -16,15 +16,17 @@ import numpy as np
 
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Generator, IO, Iterable
-from numpy.typing import ArrayLike
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from types import TracebackType
+from typing import Any, IO, Literal, Self, cast
+from numpy.typing import ArrayLike, DTypeLike
 
 from .datadir import DataDir, create_datadir
 from .metadata import MetaData
 from .numtype import arrayinfotodtype, arraynumtypeinfo, numtypesdescr
 from .readcodearray import readcode, readcodefunc, shapeexplanationtextarray
 from .utils import (fit_frames, wrap, check_accessmode, product, tempdirfile,
-                    waituntilfileisfree, compare_versionstrings)
+                    waituntilfileisfree, compare_versionstrings, PathLike)
 
 
 # Design considerations
@@ -68,20 +70,21 @@ class Array:
                        _metadatafilename}
     _formatversion = '0.6.3'
 
-    def __init__(self, path: str | Path, accessmode: str='r') -> None:
+    def __init__(self, path: PathLike, accessmode: str = 'r') -> None:
         self._datadir = DataDir(path=path,
                                 protectedpaths=self._protectedfiles)
         self._path = self._datadir._path
         self._datapath = self._path / self._datafilename
         self._accessmode = check_accessmode(accessmode)
         self._arraydescrpath = self._path / self._arraydescrfilename
-        self._memmap = None
-        self._valuesfd = None
+        self._memmap: np.ndarray | None = None
+        self._valuesfd: IO[bytes] | None = None
+        self._memmapmode = 'r'
         self._check_arrayinfoconsistency()
         with self._open_array() as (ar, _):
             self._dtype = ar.dtype
-            self._shape = ar.shape
-            self._size = ar.size
+            self._shape: tuple[int, ...] = ar.shape
+            self._size: int = ar.size
         self._metadata = MetaData(self._path / self._metadatafilename,
                                   accessmode=accessmode,
                                   callatfilecreationordeletion=self._update_readmetxt)
@@ -97,7 +100,7 @@ class Array:
         return self._accessmode
 
     @accessmode.setter
-    def accessmode(self, value) -> None:
+    def accessmode(self, value: str) -> None:
         self._accessmode = check_accessmode(value, validmodes=('r', 'r+'),
                                             makebinary=False)
         self._metadata.accessmode = value
@@ -110,7 +113,7 @@ class Array:
         return self._datadir
 
     @property
-    def dtype(self) -> np.dtype:
+    def dtype(self) -> np.dtype[Any]:
         """Numpy data type of the array values."""
         return self._dtype
 
@@ -165,29 +168,34 @@ class Array:
                 languages.append(lang)
         return tuple(sorted(languages))
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(self, exc_type: type[BaseException] | None,
+                 exc_val: BaseException | None,
+                 exc_tb: TracebackType | None) -> None:
         self.close()
 
     def close(self) -> None:
         """Explicitly close file handles and memory maps"""
         if self._memmap is not None:
-            if hasattr(self._memmap, '_mmap'):
+            # a plain ndarray (empty array) has nothing to flush or close;
+            # _mmap is a private numpy attribute, hence getattr
+            mm = getattr(self._memmap, '_mmap', None)
+            if isinstance(self._memmap, np.memmap) and mm is not None:
                 self._memmap.flush()  # not sure if needed
-                self._memmap._mmap.close()  # *may need this for Windows*
+                mm.close()  # *may need this for Windows*
             self._memmap = None
         if self._valuesfd is not None:
             self._valuesfd.close()
             self._valuesfd = None
 
-    def __getitem__(self, index) -> np.ndarray:
+    def __getitem__(self, index: Any) -> np.ndarray:
         with self._open_array() as (ar, _):
             values = np.array(ar[index], copy=True)
         return values
 
-    def __setitem__(self, index, value) -> None:
+    def __setitem__(self, index: Any, value: ArrayLike) -> None:
         with self._open_array() as (ar, _):
             self.check_arraywriteable()
             ar[index] = value
@@ -195,7 +203,7 @@ class Array:
     def __len__(self) -> int:
         return self._shape[0]
 
-    def __eq__(self, other) -> bool:
+    def __eq__(self, other: object) -> bool:
         """Whole-array content equality.
 
         Returns ``True`` if `other` is array-like with the same shape as this
@@ -206,13 +214,13 @@ class Array:
         if isinstance(other, Array):
             other = other[:]
         with self._open_array() as (ar, _):
-            return bool(np.array_equal(ar, other))
+            return bool(np.array_equal(ar, cast(ArrayLike, other)))
 
-    def __ne__(self, other) -> bool:
+    def __ne__(self, other: object) -> bool:
         return not self.__eq__(other)
 
     # content equality makes the array unhashable, like numpy arrays and lists
-    __hash__ = None
+    __hash__ = None  # type: ignore[assignment]
 
     def __repr__(self) -> str:
         with self._open_array() as (ar, fd):
@@ -226,7 +234,10 @@ class Array:
         return s
 
     @contextmanager
-    def _open_array(self, accessmode=None) -> Generator[tuple[np.memmap, IO[bytes]], None, None]:
+    def _open_array(self, accessmode: str | None = None
+                    ) -> Iterator[tuple[np.ndarray, IO[bytes]]]:
+        # Yields a np.memmap, or a plain (zero-size) ndarray for an empty
+        # array, which cannot be memory-mapped.
 
         if accessmode is None:
             accessmode = self._accessmode
@@ -237,7 +248,8 @@ class Array:
         filemode = check_accessmode(accessmode, validmodes=('r', 'r+'),
                                     makebinary=True)
         if self._memmap is not None:
-            yield self._memmap, self._valuesfd
+            # already open in an enclosing context; the file is open too
+            yield self._memmap, cast(IO[bytes], self._valuesfd)
         else:
             try:
                 # we must do it like this instead of providing a filename
@@ -251,7 +263,7 @@ class Array:
                     self._valuesfd = fd
                     self._memmapmode = memmapmode
                     self._memmap = self._map(fd, memmapmode)
-                    yield self._memmap, self._valuesfd
+                    yield self._memmap, fd
             finally:
                 self.close()
 
@@ -266,7 +278,8 @@ class Array:
             # non-empty array opened in the same mode
             ar.flags.writeable = (memmapmode == 'r+')
             return ar
-        return np.memmap(filename=fd, mode=memmapmode, shape=d['shape'],
+        mode = cast(Literal['r', 'r+'], memmapmode)
+        return np.memmap(filename=fd, mode=mode, shape=d['shape'],
                          dtype=dtypedescr, order=d['arrayorder'])
 
     def _remap(self) -> None:
@@ -278,7 +291,7 @@ class Array:
             self._memmap = self._map(self._valuesfd, self._memmapmode)
 
     @contextmanager
-    def open(self, accessmode: str | None = None) -> Generator[None, None, None]:
+    def open(self, accessmode: str | None = None) -> Iterator[None]:
         warnings.warn("The use of the `open` method is deprecated in "
                       "versions of Darr >= 0.4 Use `open_array` instead.",
                       FutureWarning)
@@ -287,7 +300,7 @@ class Array:
 
 
     @contextmanager
-    def open_array(self, accessmode: str | None = None) -> Generator[None, None, None]:
+    def open_array(self, accessmode: str | None = None) -> Iterator[None]:
         """Open the array for efficient multiple read or write operations.
 
         Although read and write operations can be performed conveniently using
@@ -381,7 +394,7 @@ class Array:
                 raise OSError("darr array not writeable; change 'accessmode' "
                               "attribute to 'r+'")
 
-    def _update_arrayinfo(self, *args, **kwargs) -> None:
+    def _update_arrayinfo(self, *args: Any, **kwargs: Any) -> None:
         arrayinfo = self._arrayinfo
         arrayinfo.update( *args, **kwargs)
         self._datadir._write_jsondict(filename=self._arraydescrfilename,
@@ -457,7 +470,7 @@ class Array:
             raise TypeError("Masked arrays are not supported")
         return array
 
-    def _append(self, array: ArrayLike, fd) -> int:
+    def _append(self, array: ArrayLike, fd: IO[bytes]) -> int:
         """
         Private method to append array data to file descriptor, ensuring the array
         is properly prepared before appending, and moves the file descriptor pointer
@@ -481,7 +494,7 @@ class Array:
         fd.seek(0, 2)  # move to end
         array.tofile(fd)
         fd.flush()
-        return array.shape[0]
+        return int(array.shape[0])
 
     def iterappend(self, arrayiterable: Iterable[ArrayLike]) -> None:
         """Iteratively append data from a data iterable.
@@ -529,9 +542,9 @@ class Array:
             first = next(arrayiterable, None)
             if first is None:  # nothing to append
                 return
-            array = self._checkarrayforappend(first)
-            array.tofile(str(self._datapath))
-            self._update_len(lenincrease=array.shape[0])
+            firstarray = self._checkarrayforappend(first)
+            firstarray.tofile(str(self._datapath))
+            self._update_len(lenincrease=firstarray.shape[0])
         oldshape = self._shape
         lenincrease = 0
         try:
@@ -570,7 +583,7 @@ class Array:
 
     def iterindices(self, chunklen: int, stepsize: int | None = None,
                     startindex: int | None = None, endindex: int | None = None,
-                    include_remainder: bool = True) -> Iterable[tuple[int, int]]:
+                    include_remainder: bool = True) -> Iterator[tuple[int, int]]:
         """Generate indices of chunks of a given length and with a given
         stepsize.
 
@@ -644,7 +657,7 @@ class Array:
 
     def iterchunks(self, chunklen: int, stepsize: int | None = None, startindex: int | None = None,
                    endindex: int | None = None, include_remainder: bool = True,
-                   accessmode: str | None = None) -> Iterable[np.ndarray]:
+                   accessmode: str | None = None) -> Iterator[np.ndarray]:
         """Iterate over array array yielding chunks of a given length and with
         a given stepsize.
 
@@ -700,8 +713,9 @@ class Array:
                                      include_remainder=include_remainder):
                 yield np.array(ar[framestart:frameend], copy=True)
 
-    def copy(self, path, dtype=None, chunklen=None, accessmode='r',
-             overwrite=False):
+    def copy(self, path: PathLike, dtype: DTypeLike | None = None,
+             chunklen: int | None = None, accessmode: str = 'r',
+             overwrite: bool = False) -> 'Array':
         """Copy darr to a different path, potentially changing its dtype.
 
         The copying is performed in chunks to avoid RAM memory overflow for
@@ -737,7 +751,8 @@ class Array:
                        accessmode=accessmode, metadata=metadata,
                        chunklen=chunklen, overwrite=overwrite)
 
-    def readcode(self, language, abspath=False, basepath=None):
+    def readcode(self, language: str, abspath: bool = False,
+                 basepath: PathLike | None = None) -> str | None:
         """Generate code to read the array in a different language.
 
         Note that this does not include reading the metadata, which is just
@@ -772,7 +787,8 @@ class Array:
         return readcode(self, language=language, basepath=basepath,
                         abspath=abspath)
 
-    def archive(self, filepath=None, compressiontype='xz', overwrite=False):
+    def archive(self, filepath: PathLike | None = None,
+                compressiontype: str = 'xz', overwrite: bool = False) -> Path:
         """Archive array data into a single compressed file.
 
         Parameters
@@ -805,8 +821,10 @@ class Array:
                                      overwrite=overwrite)
 
 
-def _fillgenerator(shape, dtype='float64', fill=0., fillfunc=None,
-                   chunklen=None):
+def _fillgenerator(shape: int | Sequence[int], dtype: DTypeLike = 'float64',
+                   fill: ArrayLike | None = 0.,
+                   fillfunc: Callable[[np.ndarray], ArrayLike] | None = None,
+                   chunklen: int | None = None) -> Iterator[np.ndarray]:
     """Private generator function to yield chunks of numpy arrays with
     requested values. To be used to write new large arrays to disk without
     flooding RAM.
@@ -839,6 +857,7 @@ def _fillgenerator(shape, dtype='float64', fill=0., fillfunc=None,
     """
     if not hasattr(shape, '__len__'):  # probably integer
         shape = (shape,)
+    shape = tuple(cast(Sequence[int], shape))
     if shape[0] == 0:  # empty array, we yield immediately
         yield np.empty(shape, dtype=dtype)
     dtype = np.dtype(dtype)
@@ -860,17 +879,19 @@ def _fillgenerator(shape, dtype='float64', fill=0., fillfunc=None,
     chunk = np.empty(chunkshape, dtype=dtype)
     i = np.empty(chunkshape, dtype='int64')
     i.T[:] = np.arange(chunklen, dtype='int64')
+    # after the checks above, exactly one of fill and fillfunc is not None
     if nchunks > 0:
         for _ in range(nchunks):
-            chunk[:] = fillfunc(i) if fill is None else fill
+            chunk[:] = fill if fillfunc is None else fillfunc(i)
             yield chunk
             i += chunklen
     if restlen > 0:
-        chunk[:] = fillfunc(i) if fill is None else fill
+        chunk[:] = fill if fillfunc is None else fillfunc(i)
         yield chunk[:restlen]
 
 
-def _archunkgenerator(array, dtype=None, chunklen=None):
+def _archunkgenerator(array: Any, dtype: DTypeLike | None = None,
+                      chunklen: int | None = None) -> Iterator[np.ndarray]:
     if chunklen is None:  # we try to make a reasonable guess
         if hasattr(array, 'shape') and hasattr(array, 'dtype'):
             rowsize = product(array.shape[1:]) * array.dtype.itemsize
@@ -909,8 +930,10 @@ def _archunkgenerator(array, dtype=None, chunklen=None):
             f"cannot convert object of type '{type(array)}' to an array")
 
 
-def asarray(path, array, dtype=None, accessmode='r',
-            metadata=None, chunklen=None, overwrite=False):
+def asarray(path: PathLike, array: 'ArrayLike | Iterable[ArrayLike] | Array',
+            dtype: DTypeLike | None = None, accessmode: str = 'r',
+            metadata: dict[str, Any] | None = None,
+            chunklen: int | None = None, overwrite: bool = False) -> Array:
     """Save an array or array generator as a Darr array to file system path.
 
     Data is always written in ‘C’ order to disk, independent of the order of
@@ -1038,9 +1061,12 @@ def asarray(path, array, dtype=None, accessmode='r',
     return d
 
 
-def create_array(path, shape, dtype='float64', fill=None, fillfunc=None,
-                 accessmode='r+', chunklen=None, metadata=None,
-                 overwrite=False):
+def create_array(path: PathLike, shape: int | Sequence[int],
+                 dtype: DTypeLike = 'float64', fill: ArrayLike | None = None,
+                 fillfunc: Callable[[np.ndarray], ArrayLike] | None = None,
+                 accessmode: str = 'r+', chunklen: int | None = None,
+                 metadata: dict[str, Any] | None = None,
+                 overwrite: bool = False) -> Array:
     """Create a new `darr array` of given shape and type, filled with
     predetermined values. Data is always written in ‘C’ order to disk.
 
@@ -1127,9 +1153,13 @@ def create_array(path, shape, dtype='float64', fill=None, fillfunc=None,
                    metadata=metadata, overwrite=overwrite)
 
 @contextmanager
-def create_temparray(shape, dtype='float64', fill=None, fillfunc=None,
-                     accessmode='r+', chunklen=None, metadata=None,
-                     report=True, overwrite=False):
+def create_temparray(shape: int | Sequence[int], dtype: DTypeLike = 'float64',
+                     fill: ArrayLike | None = None,
+                     fillfunc: Callable[[np.ndarray], ArrayLike] | None = None,
+                     accessmode: str = 'r+', chunklen: int | None = None,
+                     metadata: dict[str, Any] | None = None,
+                     report: bool = True,
+                     overwrite: bool = False) -> Iterator[Array]:
     """Creates a temporary darr array that is deleted automatically after
     use.
 
@@ -1198,7 +1228,7 @@ def create_temparray(shape, dtype='float64', fill=None, fillfunc=None,
                            overwrite=overwrite)
 
 
-def delete_array(da):
+def delete_array(da: Array | PathLike) -> None:
     """
     Delete Darr array data from disk.
     
@@ -1228,7 +1258,7 @@ def delete_array(da):
         raise OSError(message) from error
 
 
-def truncate_array(a, index):
+def truncate_array(a: Array | PathLike, index: int) -> None:
     """Truncate darr data.
 
     Parameters
@@ -1286,7 +1316,7 @@ def truncate_array(a, index):
                          f"{len(a)})")
 
 
-def readcodetxt(da):
+def readcodetxt(da: Array) -> str:
     """Returns text on how to read a Darr array numeric binary data in various
     programming languages.
 
@@ -1331,7 +1361,7 @@ def readcodetxt(da):
 
 
 
-def numtypedescriptiontxt(da):
+def numtypedescriptiontxt(da: Array) -> str:
     """Returns a paragraph of text that describes Darr array type and layout
     information, as well as some additional info on how metadata is stored etc.
 

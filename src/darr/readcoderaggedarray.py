@@ -1,7 +1,14 @@
+from __future__ import annotations
+
 from pathlib import Path
+from typing import TYPE_CHECKING
+
 from . import readcodearray
 from .readcodearray import shapeexplanationtextarray
-from .utils import wrap
+from .utils import wrap, PathLike
+
+if TYPE_CHECKING:  # avoids a circular import at runtime
+    from .raggedarray import RaggedArray
 
 # Row-major: Mathematica, Numpy
 # Column-major: Julia, Matlab/Octave, R, Maple, IDL/GDL
@@ -12,7 +19,8 @@ from .utils import wrap
 # inclusive end index: Julia, Mathematica, Matlab/Octave, R, Maple, IDL/GDL
 # non-inclusive end index: Python
 
-def readcodedarr(dra, indicespath, valuespath):
+def readcodedarr(dra: RaggedArray, indicespath: Path,
+                 valuespath: Path) -> str | None:
     if len(dra) > 2:
        k, position = 2, 'third'
     elif len(dra) == 2:
@@ -28,13 +36,16 @@ def readcodedarr(dra, indicespath, valuespath):
     return ct
 
 
-def readcodenumpymemmap(dra, indicespath, valuespath):
+def readcodenumpymemmap(dra: RaggedArray, indicespath: Path,
+                        valuespath: Path) -> str | None:
     rci = readcodearray.readcode(dra._indices, 'numpymemmap',
                                  varname='i',
                                  basepath=indicespath)
     rcv = readcodearray.readcode(dra._values, 'numpymemmap',
                                  varname='v',
                                  basepath=valuespath)
+    if (rci is None) or (rcv is None):  # numpy reads every darr numtype
+        return None
     rcv = ''.join(rcv.splitlines(keepends=True)[1:]) # get rid of import
     rff = 'def getsubarray(k):\n' \
           '    starti, endi = i[k]\n' \
@@ -48,14 +59,10 @@ def readcodenumpymemmap(dra, indicespath, valuespath):
     rca = f'# example to read {position} (k={k}) subarray:\n' \
           f'sa = getsubarray({k})\n' \
 
-    ## the mext is never going to happen as Darr is based on memmap
-    ## comment out
-    # if (rci is None) or (rcv is None):
-    #     return None
-    # else:
     return f'{rci}{rcv}{rff}{rca}'
 
-def readcoder(dra, indicespath, valuespath):
+def readcoder(dra: RaggedArray, indicespath: Path,
+              valuespath: Path) -> str | None:
     # We allow for int64 index arrays, even though R is not fully compatible.
     # It will only read it correctly for positive values up to 2147483647. So
     # values arrays may not be larger in size than that.
@@ -105,7 +112,8 @@ def readcoder(dra, indicespath, valuespath):
     return f'{rci}{rcv}{rff}{rca}'
 
 
-def readcodescilab(dra, indicespath, valuespath, varname='sa'):
+def readcodescilab(dra: RaggedArray, indicespath: Path,
+                   valuespath: Path, varname: str = 'sa') -> str | None:
     rci = readcodearray.readcode(dra._indices, 'scilab',
                                  varname='i',
                                  basepath=indicespath)
@@ -132,7 +140,8 @@ def readcodescilab(dra, indicespath, valuespath, varname='sa'):
     return f'{rci}{rcv}{rca}\n'
 
 
-def readcodematlab(dra, indicespath, valuespath, varname='sa'):
+def readcodematlab(dra: RaggedArray, indicespath: Path,
+                   valuespath: Path, varname: str = 'sa') -> str | None:
     rci = readcodearray.readcode(dra._indices, 'matlab',
                                  varname='i',
                                  basepath=indicespath)
@@ -159,7 +168,8 @@ def readcodematlab(dra, indicespath, valuespath, varname='sa'):
     return f'{rci}{rcv}{rca}\n'
 
 # not supporting versions < 1 anymore
-def readcodejulia(dra, indicespath, valuespath):
+def readcodejulia(dra: RaggedArray, indicespath: Path,
+                  valuespath: Path) -> str | None:
     rci = readcodearray.readcode(dra._indices, 'julia_ver1',
                                  varname='i',
                                  basepath=indicespath)
@@ -190,7 +200,8 @@ def readcodejulia(dra, indicespath, valuespath):
     return f'{rci}{rcv}{rff}{rca}\n'
 
 
-def readcodemathematica(dra, indicespath, valuespath):
+def readcodemathematica(dra: RaggedArray, indicespath: Path,
+                        valuespath: Path) -> str | None:
     numtype = dra.dtype.name
     rci = readcodearray.readcode(dra._indices, 'mathematica',
                                  varname='i',
@@ -220,7 +231,8 @@ def readcodemathematica(dra, indicespath, valuespath):
           f'sa = getsubarray[{k}]\n'
     return f'{rci}{rcv}{rff}'
 
-def readcodemaple(dra, indicespath, valuespath):
+def readcodemaple(dra: RaggedArray, indicespath: Path,
+                  valuespath: Path) -> str | None:
     numtype = dra.dtype.name
     rci = readcodearray.readcode(dra._indices, 'maple',
                                  varname='i',
@@ -249,7 +261,8 @@ def readcodemaple(dra, indicespath, valuespath):
     return f'{rci}{rcv}{rff}'
 
 # empty subarrays don't work with this method
-def readcodeidl(dra, indicespath, valuespath):
+def readcodeidl(dra: RaggedArray, indicespath: Path,
+                valuespath: Path) -> str | None:
     rci = readcodearray.readcode(dra._indices, 'idl',
                                  varname='i',
                                  basepath=indicespath)
@@ -289,7 +302,9 @@ readcodefunc = {
         'scilab': readcodescilab,
 }
 
-def readcode(dra, language, basepath='', abspath=False):
+def readcode(dra: RaggedArray, language: str,
+             basepath: PathLike | None = '',
+             abspath: bool = False) -> str | None:
     """Produces the code to read the Darr raggedarray `dra` in a given
     programming language.
 

@@ -1,4 +1,7 @@
 import sys
+from collections.abc import Mapping
+from typing import Any
+
 import numpy as np
 
 minmaxints = {
@@ -36,7 +39,7 @@ numtypesdescr = {
 }
 
 
-def arrayinfotodtype(arrayinfo):
+def arrayinfotodtype(arrayinfo: Mapping[str, Any]) -> str:
     """Produces a numpy dtype description string like '<f8' based on a
     dictionary with type description details (as present in json array
     description file).
@@ -62,10 +65,11 @@ def arrayinfotodtype(arrayinfo):
     if byteorder not in ('little', 'big'):
         raise ValueError(f"'{byteorder}' is not a valid byte order")
     endianness = {'big': '>', 'little': '<'}[byteorder]
-    return np.dtype(numtype).newbyteorder(endianness).str
+    dtypestr: str = np.dtype(numtype).newbyteorder(endianness).str
+    return dtypestr
 
 
-def arraynumtypeinfo(ndarray):
+def arraynumtypeinfo(ndarray: np.ndarray) -> dict[str, Any]:
     """Returns a dictionary with numeric type and layout info, to be used
     for saving as json.
 

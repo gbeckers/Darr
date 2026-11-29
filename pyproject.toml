@@ -42,5 +42,12 @@ pythonpath = [
   "src"
 ]
 
+[tool.mypy]
+# The package ships its annotations (src/darr/py.typed), so they are checked
+# strictly. Run `mypy` from the repository root; CI does the same.
+files = ["src/darr"]
+python_version = "3.12"
+strict = true
+
 
 

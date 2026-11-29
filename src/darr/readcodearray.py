@@ -26,12 +26,22 @@ languages to read the numeric information of a Darr array.
 # data is the same as that of the host system, which we can't guarantee.
 # Same for Julia. Workaround code possible?
 
-import numpy as np
-from pathlib import Path
-from .utils import wrap
+from __future__ import annotations
 
-def readcodedarr(numtype, shape, endianness, filepath='path_to_data_dir',
-                  varname='a'):
+from pathlib import Path
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from .utils import wrap, PathLike
+
+if TYPE_CHECKING:  # avoids a circular import at runtime
+    from .array import Array
+
+def readcodedarr(numtype: str, shape: Sequence[int], endianness: str,
+                 filepath: str = 'path_to_data_dir', varname: str = 'a'
+                 ) -> str | None:
     ct = f"import darr\n" \
          f"# path_to_data_dir is the directory that contains this README\n" \
          f"{varname} = darr.Array(path='path_to_data_dir')\n"
@@ -56,8 +66,9 @@ typedescr_numpy = {'int8': 'i1',
 endianness_numpy = {'little': '<',
                     'big': '>'}
 
-def readcodenumpy(numtype, shape, endianness, filepath='arrayvalues.bin',
-                  varname='a'):
+def readcodenumpy(numtype: str, shape: Sequence[int], endianness: str,
+                  filepath: str = 'arrayvalues.bin', varname: str = 'a'
+                  ) -> str | None:
     typedescr = f"{endianness_numpy[endianness]}{typedescr_numpy[numtype]}"
     ct = f"import numpy as np\n" \
          f"{varname} = np.fromfile('{filepath}', dtype='{typedescr}')\n"
@@ -65,8 +76,9 @@ def readcodenumpy(numtype, shape, endianness, filepath='arrayvalues.bin',
         ct += f"{varname} = {varname}.reshape({shape}, order='C')\n"
     return ct
 
-def readcodenumpymemmap(numtype, shape, endianness, filepath='arrayvalues.bin',
-                        varname='a'):
+def readcodenumpymemmap(numtype: str, shape: Sequence[int], endianness: str,
+                        filepath: str = 'arrayvalues.bin', varname: str = 'a'
+                        ) -> str | None:
     typedescr = f"{endianness_numpy[endianness]}{typedescr_numpy[numtype]}"
     ct = "import numpy as np\n"
     ct += f"{varname} = np.memmap('{filepath}', dtype='{typedescr}', " \
@@ -106,8 +118,9 @@ typedescr_scilab = {'int8': 'c',
                     'complex128': '_special_case_',
                    }
 
-def readcodescilab(numtype, shape, endianness,filepath='arrayvalues.bin',
-                   varname='a'):
+def readcodescilab(numtype: str, shape: Sequence[int], endianness: str,
+                   filepath: str = 'arrayvalues.bin', varname: str = 'a'
+                   ) -> str | None:
     typedescr = typedescr_scilab[numtype]
     if typedescr is None:
         return None
@@ -127,9 +140,9 @@ def readcodescilab(numtype, shape, endianness,filepath='arrayvalues.bin',
     ct += 'mclose(fileid);\n'
     return ct
 
-def readcodescilab_complex(numtype, shape, endianness,
-                           filepath='arrayvalues.bin',
-                           varname='a'):
+def readcodescilab_complex(numtype: str, shape: Sequence[int], endianness: str,
+                           filepath: str = 'arrayvalues.bin', varname: str = 'a'
+                           ) -> str | None:
 
     """Save as a float array with real and imaginary pairs on a created
     length-2 last axis"""
@@ -142,10 +155,12 @@ def readcodescilab_complex(numtype, shape, endianness,
         raise ValueError(f"numtype '{numtype}' not a complex64 or complex128")
     ndim = len(shape)
     # readcode for normal floats with last axis twice the size
-    newshape = list(shape) + [2]
+    newshape = tuple(shape) + (2,)
     ct =  readcodescilab(numtype=numtype, shape=newshape,
                          endianness=endianness,
                          filepath=filepath, varname=varname)
+    if ct is None:  # cannot happen for the float types used here
+        return None
     dimstr = ",:" * ndim
     ct += f'{varname} = complex(squeeze({varname}(1{dimstr})),squeeze' \
           f'({varname}(2{dimstr})));\n'
@@ -170,8 +185,9 @@ typedescr_matlab = {'int8': 'int8',
 endianness_matlab = {'little': 'ieee-le',
                      'big': 'ieee-be'}
 
-def readcodematlab(numtype, shape, endianness,filepath='arrayvalues.bin',
-                   varname='a'):
+def readcodematlab(numtype: str, shape: Sequence[int], endianness: str,
+                   filepath: str = 'arrayvalues.bin', varname: str = 'a'
+                   ) -> str | None:
     typedescr = typedescr_matlab[numtype]
     if typedescr is None:
         return None
@@ -197,9 +213,9 @@ def readcodematlab(numtype, shape, endianness,filepath='arrayvalues.bin',
               f"Octave yet\n"
     return ct + "fclose(fileid);\n"
 
-def readcodematlab_complex(numtype, shape, endianness,
-                           filepath='arrayvalues.bin',
-                           varname='a'):
+def readcodematlab_complex(numtype: str, shape: Sequence[int], endianness: str,
+                           filepath: str = 'arrayvalues.bin', varname: str = 'a'
+                           ) -> str | None:
     if numtype=='complex128':
         skip = 8
         typedescr =  typedescr_matlab['float64']
@@ -258,8 +274,10 @@ typedescr_r = {'int8': ('integer()', 1, 'TRUE'),
 endianness_r = {'little': 'little',
                 'big': 'big'}
 
-def readcoder(numtype, shape, endianness, filepath='arrayvalues.bin',
-              varname='a', ignoreint64=False):
+def readcoder(numtype: str, shape: Sequence[int], endianness: str,
+              filepath: str = 'arrayvalues.bin', varname: str = 'a',
+              ignoreint64: bool = False
+              ) -> str | None:
     if numtype == 'int64' and not ignoreint64:
         return None
     typedescr = typedescr_r[numtype]
@@ -296,8 +314,9 @@ typedescr_julia = {'int8': 'Int8',
 endianness_julia = {'little': 'ltoh',
                     'big': 'ntoh'}
 
-def readcodejulia0(numtype, shape, endianness, filepath='arrayvalues.bin',
-                   varname='a'):
+def readcodejulia0(numtype: str, shape: Sequence[int], endianness: str,
+                   filepath: str = 'arrayvalues.bin', varname: str = 'a'
+                   ) -> str | None:
     # this does not work if numtype is complex and byteorder is different on
     # reading machine, will generate an error, so we accept this.
     typedescr = typedescr_julia[numtype]
@@ -307,8 +326,9 @@ def readcodejulia0(numtype, shape, endianness, filepath='arrayvalues.bin',
            f'{varname} = map({endianness}, read(fileid, {typedescr}, {shape}));\n' \
            f'close(fileid);\n'
 
-def readcodejulia1(numtype, shape, endianness, filepath='arrayvalues.bin',
-                   varname='a'):
+def readcodejulia1(numtype: str, shape: Sequence[int], endianness: str,
+                   filepath: str = 'arrayvalues.bin', varname: str = 'a'
+                   ) -> str | None:
     # this does not work if numtype is complex and byteorder is different on
     # reading machine, will generate an error, so we accept this.
     typedescr = typedescr_julia[numtype]
@@ -339,8 +359,9 @@ typedescr_idl = {'int8': None,
 endianness_idl = {'little': 'little',
                   'big': 'big'}
 
-def readcodeidl(numtype, shape, endianness, filepath='arrayvalues.bin',
-                varname='a'):
+def readcodeidl(numtype: str, shape: Sequence[int], endianness: str,
+                filepath: str = 'arrayvalues.bin', varname: str = 'a'
+                ) -> str | None:
     typedescr = typedescr_idl[numtype]
     endianness = endianness_idl[endianness]
     if typedescr is None:
@@ -367,8 +388,9 @@ typedescr_mathematica = {'int8': 'Integer8',
 endianness_mathematica = {'little': '-1',
                           'big': '+1'}
 
-def readcodemathematica(numtype, shape, endianness,
-                        filepath='arrayvalues.bin', varname='a'):
+def readcodemathematica(numtype: str, shape: Sequence[int], endianness: str,
+                        filepath: str = 'arrayvalues.bin', varname: str = 'a'
+                        ) -> str | None:
     typedescr = typedescr_mathematica[numtype]
     endianness = endianness_mathematica[endianness]
     if typedescr is None:
@@ -399,8 +421,9 @@ typedescr_maple = {'int8': 'integer[1]',
 endianness_maple = {'little': 'little',
                     'big': 'big'}
 
-def readcodemaple(numtype, shape, endianness, filepath='arrayvalues.bin',
-                  varname='a'):
+def readcodemaple(numtype: str, shape: Sequence[int], endianness: str,
+                  filepath: str = 'arrayvalues.bin', varname: str = 'a'
+                  ) -> str | None:
     typedescr = typedescr_maple[numtype]
     endianness = endianness_maple[endianness]
     if typedescr is None:
@@ -432,8 +455,9 @@ typedescr_python = {'int8': 'b',
 endianness_python = {'little': '<',
                     'big': '>'}
 
-def readcodepython(numtype, shape, endianness, filepath='arrayvalues.bin',
-                  varname='a'):
+def readcodepython(numtype: str, shape: Sequence[int], endianness: str,
+                   filepath: str = 'arrayvalues.bin', varname: str = 'a'
+                   ) -> str | None:
     """We only support 1D arrays. Complex types are supported but lead to
     separate real and imaginary arrays in Python, as the array type does not
     support complex numbers natively"""
@@ -483,7 +507,9 @@ readcodefunc = {
 }
 
 
-def readcode(da, language, abspath=False, basepath=None, varname='a',**kwargs):
+def readcode(da: Array, language: str, abspath: bool = False,
+             basepath: PathLike | None = None, varname: str = 'a',
+             **kwargs: Any) -> str | None:
     """Produces the code to read the Darr array `da` in a given programming
     language.
 
@@ -510,18 +536,18 @@ def readcode(da, language, abspath=False, basepath=None, varname='a',**kwargs):
     shape = d['shape']
     endianness = d['byteorder']
     if abspath:
-        filepath = da._datapath.absolute().resolve()
+        path = da._datapath.absolute().resolve()
     elif basepath is not None:
-        filepath = Path(basepath) / da._datapath.name
+        path = Path(basepath) / da._datapath.name
     else:
-        filepath = Path(da._datapath.name)
-    filepath = filepath.as_posix()
+        path = Path(da._datapath.name)
+    filepath = path.as_posix()
     return readcodefunc[language](numtype=numtype, shape=shape,
                                   endianness=endianness, filepath=filepath,
                                   varname=varname, **kwargs)
 
 
-def promptify_codetxt(codetxt, prompt=">>> "):
+def promptify_codetxt(codetxt: str, prompt: str = ">>> ") -> str:
     return "\n".join([f"{prompt}{line}" for line in codetxt.splitlines()]) + '\n'
 
 

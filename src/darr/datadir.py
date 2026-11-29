@@ -1,10 +1,12 @@
 import json
 import tarfile
 import shutil
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from contextlib import contextmanager
+from typing import IO, Any
 
-from .utils import filesha256, write_jsonfile, waituntilfileisfree
+from .utils import filesha256, write_jsonfile, waituntilfileisfree, PathLike
 
 class DataDir(object):
     """A directory for managing data. Has methods for reading
@@ -20,7 +22,8 @@ class DataDir(object):
 
     """
 
-    def __init__(self, path, protectedpaths=None):
+    def __init__(self, path: PathLike,
+                 protectedpaths: Iterable[str] | None = None) -> None:
         path = Path(path)
         if not path.exists():
             raise OSError(f"'{path}' does not exist")
@@ -30,45 +33,51 @@ class DataDir(object):
         self._protectedpaths = set(protectedpaths)
 
     @property
-    def path(self):
+    def path(self) -> Path:
         return self._path
 
     @property
-    def protectedfiles(self):
+    def protectedfiles(self) -> set[str]:
         """Files that methods will not overwrite"""
         return self._protectedpaths
 
     @property
-    def sha256(self):
+    def sha256(self) -> dict[str, str]:
         """Checksums (sha256) of files."""
         return self.sha256checksums()
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f'DataDir at "{self._path}"'
 
     __str__ = __repr__
 
-    def read_jsonfile(self, filename):
+    def read_jsonfile(self, filename: PathLike) -> Any:
         path = self._path.joinpath(filename)
         with open(path, 'r') as fp:
             return json.load(fp)
 
-    def _write_jsonfile(self, filename, data, sort_keys=True,
-                        skipkeys=False, indent=4, cls=None, overwrite=False):
+    def _write_jsonfile(self, filename: PathLike, data: Any,
+                        sort_keys: bool = True, skipkeys: bool = False,
+                        indent: int | None = 4, cls: type[json.JSONEncoder] | None = None,
+                        overwrite: bool = False) -> None:
         path = self._path.joinpath(filename)
         write_jsonfile(path, data=data, sort_keys=sort_keys,
                        skipkeys=skipkeys, indent=indent,
                        ensure_ascii=True, cls=cls, overwrite=overwrite)
 
-    def write_jsonfile(self, filename, data, sort_keys=True,
-                       skipkeys=False, indent=4, overwrite=False):
+    def write_jsonfile(self, filename: PathLike, data: Any,
+                       sort_keys: bool = True, skipkeys: bool = False,
+                       indent: int | None = 4,
+                       overwrite: bool = False) -> None:
         self._check_writeprotected(filename=filename, accessmode='w')
         self._write_jsonfile(filename=filename, data=data,
                              sort_keys=sort_keys, skipkeys=skipkeys,
                              indent=indent,
                              overwrite=overwrite)
 
-    def read_jsondict(self, filename, requiredkeys=None):
+    def read_jsondict(self, filename: PathLike,
+                      requiredkeys: Iterable[str] | None = None
+                      ) -> dict[str, Any]:
         d = self.read_jsonfile(filename=filename)
         if not isinstance(d, dict):
             raise TypeError('json data must be a dictionary')
@@ -80,31 +89,36 @@ class DataDir(object):
                 raise ValueError(f"required keys {difference} not present")
         return d
 
-    def _write_jsondict(self, filename, d, skipkeys=False,
-                        cls=None, overwrite=False):
+    def _write_jsondict(self, filename: PathLike, d: dict[str, Any],
+                        skipkeys: bool = False, cls: type[json.JSONEncoder] | None = None,
+                        overwrite: bool = False) -> None:
         if not isinstance(d, dict):
             raise TypeError('json data must be a dictionary')
         return self._write_jsonfile(filename=filename, data=d,
                                     skipkeys=skipkeys, cls=cls,
                                     overwrite=overwrite)
 
-    def write_jsondict(self, filename, d, skipkeys=False,
-                       cls=None, overwrite=False):
+    def write_jsondict(self, filename: PathLike, d: dict[str, Any],
+                       skipkeys: bool = False, cls: type[json.JSONEncoder] | None = None,
+                       overwrite: bool = False) -> None:
         self._check_writeprotected(filename=filename, accessmode='w')
         return self._write_jsondict(filename=filename, d=d, skipkeys=skipkeys,
                                     cls=cls, overwrite=overwrite)
 
-    def _update_jsondict(self, filename, *args, **kwargs):
+    def _update_jsondict(self, filename: PathLike, *args: Any,
+                         **kwargs: Any) -> dict[str, Any]:
         d2 = self.read_jsondict(filename)
         d2.update(*args, **kwargs)
         self._write_jsondict(filename=filename, d=d2, overwrite=True)
         return d2
 
-    def update_jsondict(self, filename, *args, **kwargs):
+    def update_jsondict(self, filename: PathLike, *args: Any,
+                        **kwargs: Any) -> dict[str, Any]:
         self._check_writeprotected(filename=filename, accessmode='w')
         return self._update_jsondict(filename, *args, **kwargs)
 
-    def _write_txt(self, filename, text, overwrite=False):
+    def _write_txt(self, filename: PathLike, text: str,
+                   overwrite: bool = False) -> None:
         path = self._path.joinpath(filename)
         if not path.exists() or overwrite:
             # utf-8 is ascii-compatible
@@ -114,11 +128,12 @@ class DataDir(object):
         else:
             raise OSError(f'File "{path}" exists, use `overwrite` parameter"')
 
-    def write_txt(self, filename, text, overwrite=False):
+    def write_txt(self, filename: PathLike, text: str,
+                  overwrite: bool = False) -> None:
         self._check_writeprotected(filename=filename, accessmode='w')
         self._write_txt(filename, text=text, overwrite=overwrite)
 
-    def read_txt(self, filename):
+    def read_txt(self, filename: PathLike) -> str:
         path = self._path.joinpath(filename)
         if waituntilfileisfree(path):
             with open(path, 'r') as fp:
@@ -126,7 +141,7 @@ class DataDir(object):
         else:
             raise PermissionError(f'File "{path}" is locked')
 
-    def sha256checksums(self):
+    def sha256checksums(self) -> dict[str, str]:
         """Checksums (sha256) of all files, including those in
         subdirectories (e.g. the values and indices of a ragged array)."""
         checksums = {}
@@ -135,18 +150,18 @@ class DataDir(object):
                 checksums[str(filepath)] = filesha256(filepath)
         return checksums
 
-    def _delete_files(self, filenames):
+    def _delete_files(self, filenames: Iterable[PathLike]) -> None:
         for filename in filenames:
             path = self.path.joinpath(filename)
             if path.exists():
                 path.unlink()
 
-    def delete_files(self, filenames):
+    def delete_files(self, filenames: Iterable[PathLike]) -> None:
         for filename in filenames:
             self._check_writeprotected(filename=filename, accessmode='w')
         return self._delete_files(filenames=filenames)
 
-    def _isprotected(self, filename):
+    def _isprotected(self, filename: PathLike) -> bool:
         # Compare resolved paths, not strings, so that Path objects and
         # spellings like './README.txt' or 'sub/../README.txt' are caught.
         # A protected directory (e.g. 'values') also protects its contents.
@@ -157,15 +172,18 @@ class DataDir(object):
                 return True
         return False
 
-    def _check_writeprotected(self, filename, accessmode):
+    def _check_writeprotected(self, filename: PathLike,
+                              accessmode: str) -> None:
         # open() writes with any of these mode characters; 'r' and 'rb' read
         writing = any(c in accessmode for c in 'wax+')
         if writing and self._isprotected(filename):
             raise OSError(f'Cannot modify protected file "{filename}"')
 
     @contextmanager
-    def open_file(self, filename, accessmode='r', buffering=-1, encoding=None,
-                  errors=None, newline=None, closefd=True):
+    def open_file(self, filename: PathLike, accessmode: str = 'r',
+                  buffering: int = -1, encoding: str | None = None,
+                  errors: str | None = None, newline: str | None = None,
+                  closefd: bool = True) -> Iterator[IO[Any]]:
         """Open a file in the darr array directory and yield a file object.
         Protected files, i.e. those that are part of the darr array may only be
         opened for reading (mode='r').
@@ -191,7 +209,8 @@ class DataDir(object):
         else:
             raise PermissionError(f'File "{filepath}" is locked')
 
-    def archive(self, filepath=None, compressiontype='xz', overwrite=False):
+    def archive(self, filepath: PathLike | None = None,
+                compressiontype: str = 'xz', overwrite: bool = False) -> Path:
         """Archive disk-based data into a single compressed file.
 
         Parameters
@@ -230,11 +249,14 @@ class DataDir(object):
             raise ValueError(f'"{compressiontype}" is not a valid '
                              f'compressiontype, use one of '
                              f'{supported_compressiontypes}.')
-        with tarfile.open(filepath, f"{filemode}:{compressiontype}") as tf:
+        # typeshed has one overload per literal mode; this one is built at
+        # runtime from values validated above
+        mode = f"{filemode}:{compressiontype}"
+        with tarfile.open(filepath, mode) as tf:  # type: ignore[call-overload]
             tf.add(self.path, arcname=self.path.name)
         return Path(filepath)
 
-    def copy(self, dst):
+    def copy(self, dst: PathLike) -> 'DataDir':
         if Path(dst).exists():
             raise OSError(f"'{dst}' already exist")
         p = shutil.copytree(self.path, dst, symlinks=False, ignore=None,
@@ -243,7 +265,7 @@ class DataDir(object):
         return DataDir(p)
 
 
-def create_datadir(path, overwrite=False):
+def create_datadir(path: PathLike, overwrite: bool = False) -> DataDir:
     """
     Parameters
     ----------
