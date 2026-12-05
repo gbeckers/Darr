@@ -136,11 +136,11 @@ Beckers
 
 .. |Github CI Status| image:: https://github.com/gbeckers/Darr/actions/workflows/python_package.yml/badge.svg
    :target: https://github.com/gbeckers/Darr/actions/workflows/python_package.yml
-.. |PyPi version| image:: https://img.shields.io/badge/pypi-0.6.3-orange.svg
+.. |PyPi version| image:: https://img.shields.io/pypi/v/darr.svg
    :target: https://pypi.org/project/darr/
 .. |Conda Forge| image:: https://anaconda.org/conda-forge/darr/badges/version.svg
    :target: https://anaconda.org/conda-forge/darr
-.. |Docs Status| image:: https://readthedocs.org/projects/darr/badge/?version=stable
+.. |Docs Status| image:: https://readthedocs.org/projects/darr/badge/?version=latest
    :target: https://darr.readthedocs.io/en/latest/
 .. |Repo Status| image:: https://www.repostatus.org/badges/latest/active.svg
    :alt: Project Status: Active – The project has reached a stable, usable state and is being actively developed.
