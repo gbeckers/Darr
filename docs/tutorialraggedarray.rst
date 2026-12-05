@@ -149,6 +149,59 @@ To see which languages are supported:
      'scilab')
 
 
+Subarrays that vary in more than the first dimension
+----------------------------------------------------
 
+A RaggedArray's subarrays may only vary in the length of their first
+dimension. Sometimes you need more than that: a sequence of subarrays that
+may each have any shape and any number of dimensions. For example, a
+spectrogram (2-D) followed by a waveform (1-D), followed by a 3-D image stack.
 
+Darr has no separate array type for this, because two RaggedArrays do the
+job well. One holds the values of each subarray, flattened to one
+dimension. The other holds the shape of each subarray:
 
+.. code:: python
+
+    >>> import numpy as np
+    >>> import darr
+    >>> values = darr.create_raggedarray('ndarrays_values.darr',
+    ...                                  dtype='float64',
+    ...                                  metadata={'shapes': 'ndarrays_shapes.darr'})
+    >>> shapes = darr.create_raggedarray('ndarrays_shapes.darr',
+    ...                                  dtype='int64',
+    ...                                  metadata={'values': 'ndarrays_values.darr'})
+    >>> def append(subarray):
+    ...     subarray = np.asarray(subarray, dtype=values.dtype)
+    ...     values.append(subarray.ravel())
+    ...     shapes.append(np.array(subarray.shape, dtype='int64'))
+    ...
+    >>> def get(i):
+    ...     return values[i].reshape(shapes[i])
+    ...
+    >>> append(np.ones((3, 1, 3)))
+    >>> append(2 * np.ones((2, 4)))
+    >>> append(np.arange(24).reshape(2, 3, 4))
+    >>> get(1)
+    array([[2., 2., 2., 2.],
+           [2., 2., 2., 2.]])
+    >>> get(2).shape
+    (2, 3, 4)
+    >>> shapes[2]
+    array([2, 3, 4])
+
+The metadata simply records which two arrays belong together, so that
+anyone who comes across one of them knows where to find the other.
+
+Some things to keep in mind:
+
+- Append the values before the shape, as above. If a program is interrupted
+  between the two appends, `values` then holds one more subarray than
+  `shapes`. Use `len(shapes)` as the number of complete subarrays, and
+  ignore any extra subarray in `values`.
+- Both arrays are ordinary RaggedArrays, so their README.txt files contain
+  code to read them in other languages. To restore a subarray, read its
+  values and its shape, and reshape the values. NumPy's `ravel` and
+  `reshape` use row-major (C) order. Column-major languages such as R,
+  Matlab, Julia and Scilab need the shape reversed when reshaping, and then
+  the axes reversed (transposed) to get the original layout.
