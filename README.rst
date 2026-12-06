@@ -111,6 +111,18 @@ Documentation
 -------------
 See the `documentation <http://darr.readthedocs.io/>`_ for more information.
 
+
+AI Statement
+------------
+
+The Darr library is written by Gabriël Beckers. Starting at version 0.6.4, this
+may involve assistance of AI, in which case this is stated in the commit message.
+Changes to code are only introduced at the request of the human maintainer and
+commited after inspection of the diffs, manual testing, and approval. Starting at
+version 0.6.5, the project includes an AGENTS.md file stating rules for AI
+assistance.
+
+
 Contributing
 ------------
 Any help / suggestions / ideas / contributions are welcome and very much
