@@ -117,6 +117,16 @@ release will have to wait until the API is more stable. The naming of some
 functions/methods may still change.
 
 
+AI Statement
+------------
+
+The Darr library is written by Gabriël Beckers. Starting at version 0.6.4, this
+may involve assistance of AI, in which case this is stated in the commit message.
+Changes to code are only introduced at the request of the human maintainer and
+commited after inspection of the diffs, manual testing, and approval.
+
+
+
 .. toctree::
    :maxdepth: 2
    :caption: Contents:
@@ -131,6 +141,7 @@ functions/methods may still change.
    testing
    releasenotes
    api
+
 
 Indices and tables
 ==================

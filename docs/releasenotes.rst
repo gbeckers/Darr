@@ -1,11 +1,15 @@
 Release notes
 =============
 
-Develop
+Development
+-----------
+- formalize AI assistance rules in AGENTS.md file
+
+Version 0.6.4
 -------
+- improve concurrent reading and append cleanup on windows
 - `open` is the function to instantiate Darr objects from disk-based array
   data
-
 
 Version 0.6.3
 -------------
